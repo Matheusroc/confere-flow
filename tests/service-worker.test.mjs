@@ -5,7 +5,7 @@ import vm from 'node:vm'
 
 const template = await readFile(new URL('../scripts/service-worker.js', import.meta.url), 'utf8')
 
-function loadWorker({ cacheNames = [], fetchImpl = async () => new Response('ok') } = {}) {
+function loadWorker({ cacheNames = [], buildId = '500', fetchImpl = async () => new Response('ok') } = {}) {
   const listeners = new Map()
   const deleted = []
   const opened = []
@@ -25,16 +25,16 @@ function loadWorker({ cacheNames = [], fetchImpl = async () => new Response('ok'
     addEventListener: (type, listener) => listeners.set(type, listener),
   }
   const source = template
-    .replace('__BUILD_ID__', '500')
+    .replace('__BUILD_ID__', buildId)
     .replace('__PRECACHE_URLS__', JSON.stringify(['/confere-flow/']))
   vm.runInNewContext(source, { self, caches, URL, Response, fetch: fetchImpl })
   return { listeners, deleted, opened, wasClaimed: () => claimed, caches }
 }
 
-test('a new activation keeps the current shell and the two previous versions', async () => {
-  const worker = loadWorker({ cacheNames: [
-    'confereflow-shell-100', 'confereflow-shell-200', 'confereflow-shell-300',
-    'confereflow-shell-400', 'confereflow-shell-500', 'unrelated-cache',
+test('activation keeps the current shell and two previous versions despite clock order', async () => {
+  const worker = loadWorker({ buildId: '150', cacheNames: [
+    'confereflow-shell-100', 'confereflow-shell-150', 'confereflow-shell-200',
+    'confereflow-shell-300', 'confereflow-shell-400', 'unrelated-cache',
   ] })
   let completion
   worker.listeners.get('activate')({ waitUntil: (promise) => { completion = promise } })
