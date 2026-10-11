@@ -27,6 +27,12 @@ jobs:
       - name: Run automated tests
         run: npm test
 
+      - name: Install Chromium for browser tests
+        run: npx playwright install --with-deps chromium
+
+      - name: Run browser tests
+        run: npm run test:e2e
+
       - name: Build for GitHub Pages
         run: npm run build
         env:
