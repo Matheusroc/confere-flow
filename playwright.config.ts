@@ -15,7 +15,12 @@ export default defineConfig({
   },
   webServer: {
     command: 'npm run build && npm run preview',
-    env: { ...process.env, GITHUB_PAGES: 'true' },
+    env: {
+      ...process.env,
+      GITHUB_PAGES: 'true',
+      VITE_SUPABASE_URL: 'https://auth.confereflow.test',
+      VITE_SUPABASE_ANON_KEY: 'public-test-key',
+    },
     url: 'http://127.0.0.1:5173/confere-flow/',
     reuseExistingServer: false,
     timeout: 120_000,
