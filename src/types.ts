@@ -1,4 +1,4 @@
-export type ReceiptStatus = 'pending' | 'counting' | 'discrepancy' | 'ready' | 'approved'
+export type ReceiptStatus = 'pending' | 'counting' | 'discrepancy' | 'ready' | 'approved' | 'awaiting-approval' | 'refused' | 'provisional'
 
 export type ReceiptDecision = {
   type: 'refused' | 'analysis' | 'partial'
@@ -20,6 +20,7 @@ export type ReceiptPolicy = {
   recountRequired: boolean
   approvalRequired: boolean
   allowPartial: boolean
+  allowProvisional: boolean
 }
 
 export type Product = {
@@ -46,6 +47,7 @@ export type Receipt = {
   recipient?: string
   status: ReceiptStatus
   source?: 'demo' | 'xml' | 'manual'
+  provisional?: boolean
   products: Product[]
   counts: Record<string, number | null>
   recounts: number
@@ -65,7 +67,7 @@ export function getDifference(product: Product, counted: number | null): Differe
 }
 
 export function getReceiptPolicy(): ReceiptPolicy {
-  return { mode: 'blind', recountRequired: true, approvalRequired: true, allowPartial: true }
+  return { mode: 'blind', recountRequired: true, approvalRequired: true, allowPartial: true, allowProvisional: false }
 }
 
 export function hasDivergence(receipt: Receipt): boolean {

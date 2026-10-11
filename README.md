@@ -44,7 +44,7 @@ Pull requests para `main` executam testes e build pelo workflow **Verify Confere
 4. Selecione **Recontar produtos**. Informe **24**, **36** e **48**. Conclua e aprove o recebimento.
 5. Use a pesquisa e o filtro de status para localizar documentos. O recebimento **NF-e 004.826** demonstra uma divergência entre pedido e nota fiscal, que não pode ser resolvida por recontagem.
 
-As alterações da demonstração são salvas no `localStorage` deste navegador. A opção **Restaurar demonstração** no menu lateral repõe os dados iniciais. Não há backend, autenticação, banco remoto ou integração externa.
+As alterações da demonstração são salvas localmente neste navegador. A opção **Restaurar demonstração** no menu lateral repõe os dados iniciais. Não há backend, autenticação, banco remoto ou integração externa.
 
 Se o servidor local não abrir, confirme que `npm run dev` continua em execução na mesma máquina do navegador e que a porta 5173 está livre. Dados locais incompatíveis são restaurados automaticamente para os exemplos iniciais. Se ocorrer outra falha de renderização, a tela de recuperação permite restaurar a demonstração.
 
@@ -57,7 +57,16 @@ Se o servidor local não abrir, confirme que `npm run dev` continua em execuçã
 - **Contagem:** quantidades aceitam decimais e zero; campo vazio continua significando “não contado”. O progresso é salvo localmente e pode ser retomado ao reabrir o recebimento depois de uma atualização da página.
 - **Histórico:** ações, recontagens, quantidades anteriores e decisões ficam vinculadas ao recebimento.
 
-Todos os dados e políticas persistem somente no `localStorage` do navegador atual. Eles não são sincronizados entre aparelhos. Não importe XMLs reais em uma versão publicada para demonstração compartilhada: os dados permanecem no dispositivo, mas não há controle de acesso, cópia de segurança ou isolamento por usuário. Não há backend, certificado digital, consulta fiscal, vinculação automática a pedidos, scanner universal ou validação fiscal completa de todo o leiaute da NF-e.
+## Evolução consolidada: tela única e offline local
+
+- **Conferência expressa em uma tela:** todos os produtos permanecem na mesma lista, com quantidade, botões grandes de +/−, estado “A conferir”/“Conferido”, busca instantânea e filtro de itens ainda não contados. A tecla Enter avança ao próximo campo visível.
+- **Biblioteca local:** notas e políticas são persistidas em IndexedDB. A biblioteca tem índices por chave de acesso, filial e status; a busca por chave consulta o índice sem percorrer todas as notas. Dados da versão anterior no `localStorage` são migrados quando o IndexedDB está disponível.
+- **PWA offline:** o build de produção pré-armazena a página, arquivos JavaScript/CSS, manifesto e ícone. Depois da preparação inicial online, é possível reabrir o app sem rede. O progresso e o histórico ficam no mesmo aparelho.
+- **Estado de armazenamento:** o cabeçalho indica carregamento, salvamento local ou falha. A estimativa de uso/cota depende do suporte do navegador. Se IndexedDB falhar, o app tenta o `localStorage` legado como compatibilidade; se ambos falharem, mostra estado de erro. “Salvo neste dispositivo” nunca significa sincronizado.
+- **Busca pela chave:** uma chave válida pesquisa primeiro a biblioteca local. Se a nota não estiver lá, o app informa que não existe consulta externa nesta versão e que a chave não contém os produtos. Cadastro manual provisório só fica disponível quando a política demonstrativa permitir; a contagem fica pendente de conciliação e não pode ser aprovada.
+- **Decisões:** recusa é registrada como recusa operacional (não cancela a NF-e); análise e solicitação parcial ficam como aguardando análise. Não há perfil administrativo para autorizar a solicitação nesta etapa.
+
+O armazenamento do navegador não é backup, não tem criptografia implementada e não é compartilhado entre dispositivos; políticas do navegador ou ações do usuário podem removê-lo. O protótipo não implementa sincronização remota, serviço fiscal, backend, gestão de usuários/permissões, aprovação administrativa de parciais, vinculação posterior de recebimentos provisórios, comprovante PDF nem integração ERP. Não importe XMLs reais em uma demonstração pública compartilhada: não há controle de acesso ou isolamento por empresa/filial.
 
 ### Testar a evolução
 
@@ -67,6 +76,8 @@ npm run build
 GITHUB_PAGES=true npm run build
 ```
 
-Os testes automatizados cobrem chave válida/inválida e seu checksum, modelo 55, quantidade zero, decimais, divergências e comparações com 1 e 100 itens. No navegador, use **Novo recebimento** para testar XML, chave e cadastro manual; em seguida confira valores abaixo/acima, zero, recontagem, decisões e retomada após atualizar. A câmera precisa de HTTPS e suporte a `BarcodeDetector`; caso contrário, digite a chave ou use um scanner como teclado.
+Os testes automatizados cobrem chave válida/inválida e seu checksum, modelo 55, quantidade zero, decimais, divergências e listas de 1, 2, 10, 50, 70 e 100 itens. Foi validado em Chromium móvel (320 × 740 e 390 × 844) e desktop (1440 × 900): navegação, conferência cega, busca/filtro, retomada após reload, persistência IndexedDB e reabertura offline com o Service Worker preparado. A câmera requer HTTPS e suporte a `BarcodeDetector`; não havia hardware de câmera neste teste, então use uma chave digitada ou leitor conectado como teclado.
+
+Para preparar o offline no navegador, abra a versão publicada uma vez enquanto estiver online e aguarde o indicador “Salvo neste dispositivo”. O PWA e a biblioteca são locais ao navegador e aparelho atuais. Ao voltar a ter internet, nenhuma sincronização é tentada: é necessário um backend autorizado antes de implementar envio e resolução de conflitos.
 
 Uma amostra dos tempos medidos no ambiente de teste está em [docs/performance-v0.2.md](docs/performance-v0.2.md). `npm test` requer Node.js 22.12 ou mais recente; desenvolvimento e build seguem compatíveis com Node.js 20.19+.

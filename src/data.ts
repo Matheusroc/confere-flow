@@ -1,5 +1,4 @@
-import type { Product, Receipt, ReceiptPolicy, ReceiptStatus } from './types'
-import { getReceiptPolicy } from './types'
+import type { Product, Receipt, ReceiptStatus } from './types'
 
 export const initialReceipts: Receipt[] = [
   {
@@ -39,15 +38,13 @@ export const initialReceipts: Receipt[] = [
   },
 ]
 
-const storageKey = 'confereflow-data-v2'
-const legacyStorageKey = 'confereflow-receipts-v1'
-const validStatuses: ReceiptStatus[] = ['pending', 'counting', 'discrepancy', 'ready', 'approved']
+export const validReceiptStatuses: ReceiptStatus[] = ['pending', 'counting', 'discrepancy', 'ready', 'approved', 'awaiting-approval', 'refused', 'provisional']
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function isProduct(value: unknown): value is Product {
+export function isProduct(value: unknown): value is Product {
   if (!isRecord(value)) return false
   return ['sku', 'barcode', 'name', 'detail', 'unit'].every((key) => typeof value[key] === 'string')
     && (value.ordered === null || (typeof value.ordered === 'number' && Number.isFinite(value.ordered) && value.ordered >= 0))
@@ -55,13 +52,10 @@ function isProduct(value: unknown): value is Product {
 }
 
 function isReceiptEvent(value: unknown): boolean {
-  if (!isRecord(value)) return false
-  if (!['id', 'label', 'date'].every((key) => typeof value[key] === 'string')) return false
+  if (!isRecord(value) || !['id', 'label', 'date'].every((key) => typeof value[key] === 'string')) return false
   if (!['created', 'count-started', 'count-finished', 'recount-started', 'decision', 'approved'].includes(String(value.type))) return false
   if (value.detail !== undefined && typeof value.detail !== 'string') return false
-  if (value.counts === undefined) return true
-  if (!isRecord(value.counts)) return false
-  return Object.values(value.counts).every((count) => count === null || (typeof count === 'number' && Number.isFinite(count) && count >= 0))
+  return value.counts === undefined || (isRecord(value.counts) && Object.values(value.counts).every((count) => count === null || (typeof count === 'number' && Number.isFinite(count) && count >= 0)))
 }
 
 function isDecision(value: unknown): boolean {
@@ -71,74 +65,19 @@ function isDecision(value: unknown): boolean {
     && typeof value.date === 'string'
 }
 
-function isReceipt(value: unknown): value is Receipt {
+export function isReceipt(value: unknown): value is Receipt {
   if (!isRecord(value)) return false
   if (!['id', 'invoice', 'supplier', 'supplierInitials', 'supplierColor', 'order', 'branch', 'date'].every((key) => typeof value[key] === 'string')) return false
-  if (!validStatuses.includes(value.status as ReceiptStatus) || !Number.isSafeInteger(value.recounts) || (value.recounts as number) < 0) return false
+  if (!validReceiptStatuses.includes(value.status as ReceiptStatus) || !Number.isSafeInteger(value.recounts) || (value.recounts as number) < 0) return false
   if (value.source !== undefined && !['demo', 'xml', 'manual'].includes(String(value.source))) return false
+  if (value.provisional !== undefined && typeof value.provisional !== 'boolean') return false
   if (['series', 'accessKey', 'recipient'].some((key) => value[key] !== undefined && typeof value[key] !== 'string')) return false
   if (value.events !== undefined && (!Array.isArray(value.events) || !value.events.every(isReceiptEvent))) return false
   if (value.decision !== undefined && !isDecision(value.decision)) return false
   if (!Array.isArray(value.products) || value.products.length === 0 || !value.products.every(isProduct) || !isRecord(value.counts)) return false
-  return value.products.every((product: Product) => {
-    const count = (value.counts as Record<string, unknown>)[product.sku]
+  const counts = value.counts as Record<string, unknown>
+  return value.products.every((product) => {
+    const count = counts[product.sku]
     return count === null || (typeof count === 'number' && Number.isFinite(count) && count >= 0 && count <= 99999999)
   })
-}
-
-export function isPolicy(value: unknown): value is ReceiptPolicy {
-  return isRecord(value)
-    && (value.mode === 'blind' || value.mode === 'open')
-    && typeof value.recountRequired === 'boolean'
-    && typeof value.approvalRequired === 'boolean'
-    && typeof value.allowPartial === 'boolean'
-}
-
-export function loadAppData(): { receipts: Receipt[]; policy: ReceiptPolicy; storageAvailable: boolean } {
-  try {
-    const stored = localStorage.getItem(storageKey)
-    if (stored) {
-      const parsed: unknown = JSON.parse(stored)
-      if (isRecord(parsed) && Array.isArray(parsed.receipts) && parsed.receipts.every(isReceipt)) {
-        return {
-          receipts: parsed.receipts.map((receipt: Receipt) => ({ ...receipt, source: receipt.source ?? 'demo', events: receipt.events ?? [] })),
-          policy: isPolicy(parsed.policy) ? parsed.policy : getReceiptPolicy(),
-          storageAvailable: true,
-        }
-      }
-    }
-    const legacy = localStorage.getItem(legacyStorageKey)
-    if (legacy) {
-      const parsed: unknown = JSON.parse(legacy)
-      if (Array.isArray(parsed) && parsed.length > 0 && parsed.every(isReceipt)) {
-        return { receipts: parsed.map((receipt: Receipt) => ({ ...receipt, source: 'demo', events: [] })), policy: getReceiptPolicy(), storageAvailable: true }
-      }
-    }
-    return { receipts: initialReceipts, policy: getReceiptPolicy(), storageAvailable: true }
-  } catch {
-    return { receipts: initialReceipts, policy: getReceiptPolicy(), storageAvailable: false }
-  }
-}
-
-export function saveAppData(receipts: Receipt[], policy: ReceiptPolicy): boolean {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify({ receipts, policy }))
-    return true
-  } catch {
-    return false
-  }
-}
-
-export function loadReceipts(): Receipt[] {
-  return loadAppData().receipts
-}
-
-export function saveReceipts(receipts: Receipt[]): void {
-  const current = loadAppData()
-  saveAppData(receipts, current.policy)
-}
-
-export function resetReceipts(): Receipt[] {
-  try { localStorage.removeItem(storageKey); localStorage.removeItem(legacyStorageKey) } catch { /* Local storage is optional. */ }
-  return initialReceipts
 }
