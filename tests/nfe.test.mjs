@@ -45,10 +45,16 @@ test('classifica recebimento correto, falta, excesso, zero e ausência física',
   assert.equal(getDifference({ ...product, ordered: null }, 2.5), 'ok')
 })
 
-test('compara listas de um e cem itens, incluindo quantidades decimais', () => {
+test('compara listas operacionais de 2, 10, 50 e 70 itens, além de 1 e 100 itens', () => {
   const product = (index) => ({ sku: `SKU-${index}`, barcode: '', name: `Produto ${index}`, detail: '', unit: 'kg', ordered: 1.25, invoiced: 1.25 })
   const one = product(1)
   assert.equal(hasDivergence({ products: [one], counts: { [one.sku]: 1.25 } }), false)
+  for (const size of [2, 10, 50, 70]) {
+    const products = Array.from({ length: size }, (_, index) => product(index))
+    const counts = Object.fromEntries(products.map((item) => [item.sku, 1.25]))
+    assert.equal(hasDivergence({ products, counts }), false, `${size} itens corretos não devem divergir`)
+    assert.equal(hasDivergence({ products, counts: { ...counts, [`SKU-${size - 1}`]: 0 } }), true, `${size} itens devem apontar item não recebido`)
+  }
   const hundred = Array.from({ length: 100 }, (_, index) => product(index))
   const complete = Object.fromEntries(hundred.map((item) => [item.sku, 1.25]))
   assert.equal(hasDivergence({ products: hundred, counts: complete }), false)

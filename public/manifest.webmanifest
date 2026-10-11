@@ -1,0 +1,18 @@
+{
+  "name": "ConfereFlow — recebimento e conferência",
+  "short_name": "ConfereFlow",
+  "description": "Receba e confira mercadorias, inclusive sem internet após preparar o aplicativo.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f8fb",
+  "theme_color": "#f6f8fb",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

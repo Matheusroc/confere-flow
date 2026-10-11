@@ -117,3 +117,36 @@ button:disabled { cursor: not-allowed; }
   .quantity-control button { width: 48px; height: 48px; }
   .quantity-control input { width: 82px; height: 48px; font-size: 17px; }
 }
+
+.local-save-pill { display: inline-flex; align-items: center; gap: 7px; color: #647587; background: #f3f6f8; border: 1px solid #e7edf1; border-radius: 999px; padding: 7px 10px; font-size: 10px; font-weight: 700; white-space: nowrap; }
+.local-save-pill>span { width: 7px; height: 7px; border-radius: 50%; background: #18a883; }
+.local-save-loading>span { background: #d2a24a; }
+.local-save-fallback>span { background: #d2a24a; }
+.local-save-failed { color: #b34f59; background: #fff2f2; border-color: #f3d8da; }
+.local-save-failed>span { background: #d8515d; }
+.count-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 24px 15px; }
+.count-tools .search-field { width: min(100%, 390px); }
+.count-filter { display: inline-flex; align-items: center; gap: 8px; color: #647487; font-size: 11px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.count-filter input { width: 17px; height: 17px; accent-color: #0caa8e; }
+.count-empty { padding: 18px 12px; color: #8795a5; font-size: 12px; text-align: center; }
+.count-row-done .product-index { color: #10896f; background: #e6f7f1; }
+.item-count-state { display: inline-flex !important; align-items: center; gap: 4px; width: fit-content; color: #98a5b3 !important; font-size: 9px !important; font-weight: 700; }
+.item-count-state.item-counted { color: #168d72 !important; }
+.key-lookup-message { padding: 10px 12px; margin-top: 12px; border-radius: 6px; background: #f3f8f7; }
+.alert-pending { color: #8d672b; background: #fff8e9; border: 1px solid #f4e4be; }
+.alert-pending p { color: #92794d; }
+@media (max-width: 640px) {
+  .topbar-actions { gap: 7px; }
+  .local-save-pill { max-width: 142px; padding: 7px 8px; overflow: hidden; text-overflow: ellipsis; font-size: 9px; }
+  .count-tools { align-items: stretch; flex-direction: column; padding: 0 16px 14px; }
+  .count-tools .search-field { width: 100%; }
+  .count-filter { min-height: 42px; }
+}
+@media (max-width: 360px) {
+  .topbar { padding-right: 10px; padding-left: 10px; }
+  .topbar > div:first-child { gap: 7px; min-width: 0; }
+  .topbar-current { max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar-actions { gap: 6px; }
+  .local-save-pill { max-width: 76px; font-size: 8px; padding: 6px; }
+  .demo-pill,.topbar-avatar { display: none; }
+}
