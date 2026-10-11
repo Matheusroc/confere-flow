@@ -75,6 +75,11 @@ function App() {
       setPolicy(local.policy)
       setStorageMode(local.storageMode)
       setStorageUsage({ usage: local.storageUsage, quota: local.storageQuota })
+      if (local.incompatibleRecords) {
+        notify(`${local.incompatibleRecords} registro(s) local(is) não puderam ser aberto(s) por esta versão e foram preservados neste dispositivo. Não redefina os dados se precisar recuperá-los.`, 'error')
+      } else if (local.legacyBackupAvailable) {
+        notify('A cópia antiga de segurança foi preservada, mas não foi importada para evitar sobrescrever dados mais recentes.', 'info')
+      }
     })
     return () => { active = false }
   }, [])

@@ -3,9 +3,10 @@ import type { Receipt, ReceiptPolicy } from './types'
 import { getReceiptPolicy } from './types'
 
 const databaseName = 'confereflow-local'
-const databaseVersion = 1
+const databaseVersion = 2
 const legacyKey = 'confereflow-data-v2'
 const olderLegacyKey = 'confereflow-receipts-v1'
+const migrationMarkerKey = 'confereflow-idb-initialized'
 
 export type LocalData = {
   receipts: Receipt[]
@@ -13,6 +14,8 @@ export type LocalData = {
   storageMode: 'indexeddb' | 'fallback' | 'failed'
   storageUsage?: number
   storageQuota?: number
+  incompatibleRecords?: number
+  legacyBackupAvailable?: boolean
 }
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -72,7 +75,8 @@ function transactionDone(transaction: IDBTransaction): Promise<void> {
 async function writeWorkspace(db: IDBDatabase, receipts: Receipt[], policy: ReceiptPolicy): Promise<void> {
   const tx = db.transaction(['receipts', 'settings'], 'readwrite')
   const receiptStore = tx.objectStore('receipts')
-  receiptStore.clear()
+  // Update records individually. Clearing the store here would silently erase
+  // records written by a newer or older app version that this build cannot parse.
   for (const receipt of receipts) receiptStore.put(receipt)
   tx.objectStore('settings').put({ id: 'policy', value: policy })
   await transactionDone(tx)
@@ -97,12 +101,14 @@ export async function initializeLocalData(): Promise<LocalData> {
       policyRequest.onsuccess = () => resolve(policyRequest.result?.value)
       policyRequest.onerror = () => reject(policyRequest.error)
     })
-    const legacy = receipts.length ? null : readLegacy()
+    const alreadyInitialized = localStorage.getItem(migrationMarkerKey) === 'true'
+    const legacy = receipts.length || alreadyInitialized ? null : readLegacy()
     const usableReceipts = receipts.length ? receipts.filter(isReceipt) : legacy?.receipts ?? initialReceipts
+    const incompatibleRecords = receipts.length ? receipts.length - usableReceipts.length : 0
     const policy = legacy?.policy ?? normalizePolicy(policyValue)
-    if (!receipts.length || legacy) await writeWorkspace(db, usableReceipts, policy)
-    if (legacy) {
-      try { localStorage.removeItem(legacyKey); localStorage.removeItem(olderLegacyKey) } catch { /* Migration already succeeded. */ }
+    if (!receipts.length || legacy) {
+      await writeWorkspace(db, usableReceipts, policy)
+      try { localStorage.setItem(migrationMarkerKey, 'true') } catch { /* IndexedDB remains the primary store. */ }
     }
     db.close()
     let storageUsage: number | undefined
@@ -112,7 +118,9 @@ export async function initializeLocalData(): Promise<LocalData> {
       storageUsage = estimate?.usage
       storageQuota = estimate?.quota
     } catch { /* Quota estimates are optional and browser-specific. */ }
-    return { receipts: usableReceipts, policy, storageMode: 'indexeddb', storageUsage, storageQuota }
+    const legacyBackupAvailable = alreadyInitialized && !receipts.length
+      && (localStorage.getItem(legacyKey) !== null || localStorage.getItem(olderLegacyKey) !== null)
+    return { receipts: usableReceipts, policy, storageMode: 'indexeddb', storageUsage, storageQuota, incompatibleRecords, legacyBackupAvailable }
   } catch {
     const legacy = readLegacy()
     return { receipts: legacy?.receipts ?? initialReceipts, policy: legacy?.policy ?? getReceiptPolicy(), storageMode: 'failed' }
@@ -148,6 +156,10 @@ export async function saveAppData(receipts: Receipt[], policy: ReceiptPolicy): P
     return 'indexeddb'
   } catch {
     try {
+      // Keep an existing migration/backup copy intact when IndexedDB is
+      // unavailable; replacing it with the current in-memory list could lose
+      // records this app version cannot read.
+      if (localStorage.getItem(legacyKey) !== null || localStorage.getItem(olderLegacyKey) !== null) return 'failed'
       localStorage.setItem(legacyKey, JSON.stringify({ receipts, policy }))
       return 'fallback'
     } catch {
@@ -180,6 +192,7 @@ export async function resetLocalData(): Promise<Receipt[]> {
     db.close()
   } catch { /* The caller shows the persistence failure on the next save. */ }
   try { localStorage.removeItem(legacyKey); localStorage.removeItem(olderLegacyKey) } catch { /* Optional migration fallback. */ }
+  try { localStorage.removeItem(migrationMarkerKey) } catch { /* Optional migration marker. */ }
   return initialReceipts
 }
 

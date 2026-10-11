@@ -7,9 +7,16 @@ self.addEventListener('install', (event) => {
 })
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(caches.keys().then((keys) => Promise.all(
-    keys.filter((key) => key.startsWith('confereflow-shell-') && key !== CACHE_NAME).map((key) => caches.delete(key)),
-  )).then(() => self.clients.claim()))
+  event.waitUntil(caches.keys().then(async (keys) => {
+    const versions = keys.filter((key) => key.startsWith('confereflow-shell-'))
+    // Cache names include a build timestamp. Keep the current and two previous
+    // shells so an already-open tab can still load its hashed JS/CSS after deploy.
+    const previousVersions = versions
+      .sort((left, right) => Number(left.slice('confereflow-shell-'.length)) - Number(right.slice('confereflow-shell-'.length)))
+      .slice(0, -3)
+    await Promise.all(previousVersions.map((key) => caches.delete(key)))
+    await self.clients.claim()
+  }))
 })
 
 self.addEventListener('fetch', (event) => {
@@ -18,11 +25,16 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || url.origin !== self.location.origin || !url.href.startsWith(APP_ROOT)) return
 
   if (request.mode === 'navigate') {
-    event.respondWith(fetch(request).then((response) => {
-      const copy = response.clone()
-      void caches.open(CACHE_NAME).then((cache) => cache.put(request, copy))
+    event.respondWith(fetch(request, { cache: 'no-store' }).then((response) => {
+      if (response.ok) {
+        const copy = response.clone()
+        void caches.open(CACHE_NAME).then((cache) => cache.put(request, copy))
+      }
       return response
-    }).catch(async () => (await caches.match(request)) ?? (await caches.match(APP_ROOT)) ?? Response.error()))
+    }).catch(async () => {
+      const currentCache = await caches.open(CACHE_NAME)
+      return (await currentCache.match(request)) ?? (await currentCache.match(APP_ROOT)) ?? Response.error()
+    }))
     return
   }
 

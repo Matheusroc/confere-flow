@@ -10,7 +10,24 @@
     <title>ConfereFlow | Gestão de recebimentos</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><main id="app-boot" role="status" style="padding:24px;font:16px system-ui,sans-serif;color:#334155">Carregando ConfereFlow…</main></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      (() => {
+        const showRecovery = () => {
+          const boot = document.getElementById('app-boot')
+          if (!boot) return
+          boot.textContent = 'O ConfereFlow não conseguiu carregar. Verifique sua conexão e tente novamente.'
+          const reload = document.createElement('button')
+          reload.type = 'button'
+          reload.textContent = 'Tentar novamente'
+          reload.style.cssText = 'display:block;margin-top:12px;padding:10px 14px;border:0;border-radius:8px;background:#0f766e;color:white;font:inherit;cursor:pointer'
+          reload.addEventListener('click', () => window.location.reload())
+          boot.append(reload)
+        }
+        document.querySelector('script[type="module"]')?.addEventListener('error', showRecovery)
+        window.setTimeout(showRecovery, 12000)
+      })()
+    </script>
   </body>
 </html>

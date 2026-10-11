@@ -6,7 +6,10 @@ import './styles.css'
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}service-worker.js`, { scope: import.meta.env.BASE_URL })
+    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}service-worker.js`, {
+      scope: import.meta.env.BASE_URL,
+      updateViaCache: 'none',
+    })
       .catch((error: unknown) => console.error('Não foi possível preparar o modo offline do ConfereFlow:', error))
   })
 }
