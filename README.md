@@ -32,17 +32,7 @@ Para conferir o build de Pages antes de enviar ao GitHub:
 GITHUB_PAGES=true npm run build
 ```
 
-O repositório contém somente dados fictícios locais. A aplicação usa apenas a URL e a chave publicável do projeto Supabase; senhas de usuários e chaves administrativas nunca devem entrar no Git. A publicação do código-fonte em um repositório público torna os dados de demonstração visíveis a todos.
-
-## Autenticação e ambiente de teste
-
-A autenticação usa Supabase Auth com e-mail e senha. Copie `.env.example` para `.env.local` e defina `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`. A chave publicável do Supabase pode aparecer no frontend; nunca use a senha do banco nem uma chave `service_role` no aplicativo.
-
-O login exige internet. Depois de um login válido e da preparação inicial do PWA, a sessão armazenada e os recebimentos locais podem ser reabertos offline enquanto a sessão continuar válida. O logout remove a sessão deste navegador e não apaga os recebimentos armazenados no dispositivo.
-
-Para testes públicos sem afetar o GitHub Pages, conecte o repositório à Vercel e use os Preview Deployments da branch. Configure as duas variáveis somente nos ambientes Preview e Development da Vercel. Depois de receber a URL de preview, adicione-a em **Supabase → Authentication → URL Configuration → Redirect URLs**.
-
-Antes de integrar a autenticação à `main`, crie duas variáveis em **GitHub → Settings → Secrets and variables → Actions → Variables**: `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`. O workflow de publicação valida essas variáveis antes do build; se estiverem ausentes, a publicação falha e o site atual permanece disponível.
+O repositório contém somente dados fictícios locais. Nenhuma credencial, API paga ou informação real de empresas é necessária. A publicação do código-fonte em um repositório público torna esses dados de demonstração visíveis a todos.
 
 Pull requests para `main` executam testes e build pelo workflow **Verify ConfereFlow changes**. A publicação do site continua vinculada a commits aprovados na `main`.
 
@@ -54,7 +44,7 @@ Pull requests para `main` executam testes e build pelo workflow **Verify Confere
 4. Selecione **Recontar produtos**. Informe **24**, **36** e **48**. Conclua e aprove o recebimento.
 5. Use a pesquisa e o filtro de status para localizar documentos. O recebimento **NF-e 004.826** demonstra uma divergência entre pedido e nota fiscal, que não pode ser resolvida por recontagem.
 
-As alterações da demonstração são salvas localmente neste navegador. A opção **Restaurar demonstração** no menu lateral repõe os dados iniciais. O Supabase é usado somente para autenticação; não há banco remoto de recebimentos nem integração externa com ERP.
+As alterações da demonstração são salvas localmente neste navegador. A opção **Restaurar demonstração** no menu lateral repõe os dados iniciais. Não há backend, autenticação, banco remoto ou integração externa.
 
 Se o servidor local não abrir, confirme que `npm run dev` continua em execução na mesma máquina do navegador e que a porta 5173 está livre. Dados locais incompatíveis são restaurados automaticamente para os exemplos iniciais. Se ocorrer outra falha de renderização, a tela de recuperação permite restaurar a demonstração.
 
@@ -76,7 +66,7 @@ Se o servidor local não abrir, confirme que `npm run dev` continua em execuçã
 - **Busca pela chave:** uma chave válida pesquisa primeiro a biblioteca local. Se a nota não estiver lá, o app informa que não existe consulta externa nesta versão e que a chave não contém os produtos. Cadastro manual provisório só fica disponível quando a política demonstrativa permitir; a contagem fica pendente de conciliação e não pode ser aprovada.
 - **Decisões:** recusa é registrada como recusa operacional (não cancela a NF-e); análise e solicitação parcial ficam como aguardando análise. Não há perfil administrativo para autorizar a solicitação nesta etapa.
 
-O armazenamento do navegador não é backup, não tem criptografia implementada e não é compartilhado entre dispositivos; políticas do navegador ou ações do usuário podem removê-lo. O protótipo não implementa sincronização remota, serviço fiscal, banco remoto operacional, gestão de usuários e permissões dentro do aplicativo, aprovação administrativa de parciais, vinculação posterior de recebimentos provisórios, comprovante PDF nem integração ERP. O login protege a abertura do aplicativo, mas os dados locais ainda não são separados por empresa, filial ou usuário no mesmo navegador. Não importe XMLs reais em uma demonstração pública compartilhada.
+O armazenamento do navegador não é backup, não tem criptografia implementada e não é compartilhado entre dispositivos; políticas do navegador ou ações do usuário podem removê-lo. O protótipo não implementa sincronização remota, serviço fiscal, backend, gestão de usuários/permissões, aprovação administrativa de parciais, vinculação posterior de recebimentos provisórios, comprovante PDF nem integração ERP. Não importe XMLs reais em uma demonstração pública compartilhada: não há controle de acesso ou isolamento por empresa/filial.
 
 ### Testar a evolução
 
