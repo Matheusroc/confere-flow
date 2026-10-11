@@ -1,5 +1,4 @@
 import { expect, test, type Page } from '@playwright/test'
-import { login, mockSupabaseAuth } from './auth-helpers'
 
 async function expectHealthyPage(page: Page) {
   const errors: string[] = []
@@ -7,9 +6,8 @@ async function expectHealthyPage(page: Page) {
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text())
   })
-  await mockSupabaseAuth(page)
   await page.goto('./')
-  await login(page)
+  await expect(page.getByRole('heading', { name: 'Visão geral' })).toBeVisible()
   return errors
 }
 

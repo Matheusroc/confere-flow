@@ -1,10 +1,8 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import { AuthGate } from './auth'
+import App from './App'
 import { resetLocalData } from './storage'
 import './styles.css'
-
-const App = React.lazy(() => import('./App'))
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -37,6 +35,6 @@ class AppErrorBoundary extends React.Component<React.PropsWithChildren, { hasErr
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <AppErrorBoundary><AuthGate><React.Suspense fallback={<main className="auth-screen"><div className="auth-loading" role="status">Abrindo o ConfereFlow…</div></main>}><App /></React.Suspense></AuthGate></AppErrorBoundary>
+    <AppErrorBoundary><App /></AppErrorBoundary>
   </React.StrictMode>,
 )

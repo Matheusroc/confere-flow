@@ -5,14 +5,13 @@ import {
   Bell, Check, CheckCheck, CheckCircle2, ChevronDown, ChevronRight, CircleHelp,
   ClipboardCheck, ClipboardList, Clock3, FileText, FileUp, LayoutDashboard, Menu,
   Minus, Package, PackageCheck, Plus, RotateCcw, Search, ShieldCheck,
-  SlidersHorizontal, Sparkles, X, Settings, Camera, Upload, History, Trash2, Save, LogOut,
+  SlidersHorizontal, Sparkles, X, Settings, Camera, Upload, History, Trash2, Save,
 } from 'lucide-react'
 import { initialReceipts } from './data'
 import { findReceiptByAccessKey, initializeLocalData, resetLocalData, saveAppData } from './storage'
 import type { Product, Receipt, ReceiptPolicy, ReceiptStatus, ReceiptEvent } from './types'
 import { getReceiptPolicy, hasDivergence } from './types'
 import { NfeParseError, parseNfeXml, receiptFromNfe, validateAccessKey } from './nfe'
-import { useAuth } from './auth'
 
 type Page = 'dashboard' | 'receipts' | 'detail' | 'new' | 'settings'
 type Filter = 'all' | ReceiptStatus
@@ -56,7 +55,6 @@ function IconBox({ children, tone = 'teal' }: { children: ReactNode; tone?: stri
 }
 
 function App() {
-  const { user, signOut } = useAuth()
   const [receipts, setReceipts] = useState<Receipt[]>(initialReceipts)
   const [policy, setPolicy] = useState<ReceiptPolicy>(getReceiptPolicy())
   const [storageMode, setStorageMode] = useState<'loading' | 'indexeddb' | 'fallback' | 'failed'>('loading')
@@ -215,7 +213,7 @@ function App() {
           <div className="sidebar-quick-card"><div className="quick-icon"><Sparkles size={17} /></div><div className="font-semibold text-white">Tudo sob controle</div><p>Conferência de ponta a ponta, com menos erros e mais clareza.</p><button onClick={() => navigate('new')}>Novo recebimento <ArrowRight size={14} /></button></div>
           <div className="sidebar-spacer" />
           <button className="sidebar-help" onClick={resetDemo}><RotateCcw size={17} /> Restaurar demonstração</button>
-          <div className="sidebar-profile"><div className="profile-avatar">CF</div><div className="min-w-0"><div className="font-semibold text-white text-sm">Equipe ConfereFlow</div><div className="profile-email">{user.email ?? 'Conta autenticada'}</div></div><button className="profile-signout" aria-label="Sair da conta" title="Sair da conta" onClick={() => { void signOut().then((error) => { if (error) notify(error, 'error') }) }}><LogOut size={17} /></button></div>
+          <div className="sidebar-profile"><div className="profile-avatar">CF</div><div className="min-w-0"><div className="font-semibold text-white text-sm">Equipe ConfereFlow</div><div className="text-xs text-slate-400">Ambiente de demonstração</div></div><ChevronDown size={16} className="ml-auto text-slate-400" /></div>
         </div>
       </aside>
 
