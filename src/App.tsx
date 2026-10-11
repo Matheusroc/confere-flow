@@ -3,16 +3,25 @@ import type { ReactNode } from 'react'
 import {
   AlertCircle, ArrowLeft, ArrowRight, ArrowUpRight, Barcode,
   Bell, Check, CheckCheck, CheckCircle2, ChevronDown, ChevronRight, CircleHelp,
-  ClipboardCheck, ClipboardList, Clock3, FileText, LayoutDashboard, Menu,
+  ClipboardCheck, ClipboardList, Clock3, FileText, FileUp, LayoutDashboard, Menu,
   Minus, Package, PackageCheck, Plus, RotateCcw, Search, ShieldCheck,
-  SlidersHorizontal, Sparkles, X,
+  SlidersHorizontal, Sparkles, X, Settings, Camera, Upload, History, Trash2, Save,
 } from 'lucide-react'
-import { loadReceipts, resetReceipts, saveReceipts } from './data'
-import type { Product, Receipt, ReceiptStatus } from './types'
-import { hasDivergence } from './types'
+import { loadAppData, resetReceipts, saveAppData } from './data'
+import type { Product, Receipt, ReceiptPolicy, ReceiptStatus, ReceiptEvent } from './types'
+import { getReceiptPolicy, hasDivergence } from './types'
+import { NfeParseError, parseNfeXml, receiptFromNfe, validateAccessKey } from './nfe'
 
-type Page = 'dashboard' | 'receipts' | 'detail'
+type Page = 'dashboard' | 'receipts' | 'detail' | 'new' | 'settings'
 type Filter = 'all' | ReceiptStatus
+
+function eventFor(type: ReceiptEvent['type'], label: string, detail?: string, counts?: Record<string, number | null>): ReceiptEvent {
+  return { id: crypto.randomUUID(), type, label, detail, counts, date: new Date().toISOString() }
+}
+
+function newReceiptId(): string {
+  return `RCB-${new Date().getFullYear()}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`
+}
 
 const statusMeta: Record<ReceiptStatus, { label: string; className: string; dot: string }> = {
   pending: { label: 'Pendente', className: 'status-pending', dot: 'bg-amber-500' },
@@ -36,7 +45,9 @@ function IconBox({ children, tone = 'teal' }: { children: ReactNode; tone?: stri
 }
 
 function App() {
-  const [receipts, setReceipts] = useState<Receipt[]>(loadReceipts)
+  const [initialData] = useState(loadAppData)
+  const [receipts, setReceipts] = useState<Receipt[]>(initialData.receipts)
+  const [policy, setPolicy] = useState<ReceiptPolicy>(initialData.policy)
   const [page, setPage] = useState<Page>('dashboard')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
@@ -45,7 +56,14 @@ function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const toastTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  useEffect(() => { saveReceipts(receipts) }, [receipts])
+  useEffect(() => {
+    const save = () => {
+      if (!saveAppData(receipts, policy)) notify('O armazenamento local não está disponível. Mantenha esta página aberta para não perder as alterações.', 'error')
+    }
+    const timeout = window.setTimeout(save, 250)
+    window.addEventListener('pagehide', save)
+    return () => { window.clearTimeout(timeout); window.removeEventListener('pagehide', save) }
+  }, [receipts, policy])
   useEffect(() => () => { if (toastTimeout.current) clearTimeout(toastTimeout.current) }, [])
 
   const notify = (message: string, tone: 'success' | 'error' | 'info' = 'info') => {
@@ -55,6 +73,7 @@ function App() {
   }
 
   const selected = receipts.find((receipt) => receipt.id === selectedId) ?? null
+  const countInProgress = receipts.some((receipt) => receipt.status === 'counting')
 
   const updateReceipt = (id: string, change: (receipt: Receipt) => Receipt) => {
     setReceipts((current) => current.map((receipt) => receipt.id === id ? change(receipt) : receipt))
@@ -74,11 +93,15 @@ function App() {
   }
 
   const beginCount = (receipt: Receipt) => {
-    updateReceipt(receipt.id, (current) => ({ ...current, status: 'counting' }))
-    notify('Conferência cega iniciada. As quantidades esperadas estão ocultas.')
+    updateReceipt(receipt.id, (current) => ({ ...current, status: 'counting', events: [...(current.events ?? []), eventFor('count-started', `Conferência ${policy.mode === 'blind' ? 'cega' : 'aberta'} iniciada`)] }))
+    notify(policy.mode === 'blind' ? 'Conferência cega iniciada. As quantidades esperadas estão ocultas.' : 'Conferência aberta iniciada. As quantidades esperadas estão visíveis.')
   }
 
   const changeCount = (receipt: Receipt, sku: string, value: number | null) => {
+    if (value !== null && (!Number.isFinite(value) || value < 0 || value > 99999999)) {
+      notify('Informe uma quantidade entre zero e 99.999.999.', 'error')
+      return
+    }
     updateReceipt(receipt.id, (current) => ({ ...current, counts: { ...current.counts, [sku]: value } }))
   }
 
@@ -87,9 +110,9 @@ function App() {
       notify('Registre a quantidade de todos os produtos, inclusive zero quando necessário.', 'error')
       return
     }
-    const nextStatus = hasDivergence(receipt) ? 'discrepancy' : 'ready'
-    updateReceipt(receipt.id, (current) => ({ ...current, status: nextStatus }))
-    notify(nextStatus === 'ready' ? 'Conferência concluída sem divergências.' : 'Divergências encontradas. Revise o comparativo.', nextStatus === 'ready' ? 'success' : 'info')
+    const nextStatus = hasDivergence(receipt) ? 'discrepancy' : (policy.approvalRequired ? 'ready' : 'approved')
+    updateReceipt(receipt.id, (current) => ({ ...current, status: nextStatus, events: [...(current.events ?? []), eventFor('count-finished', hasDivergence(receipt) ? 'Conferência finalizada com divergências' : 'Conferência finalizada sem divergências', undefined, current.counts)] }))
+    notify(nextStatus === 'discrepancy' ? 'Divergências encontradas. Revise o comparativo.' : 'Conferência concluída sem divergências.', nextStatus === 'discrepancy' ? 'info' : 'success')
   }
 
   const recount = (receipt: Receipt) => {
@@ -97,9 +120,10 @@ function App() {
       ...current,
       status: 'counting',
       recounts: current.recounts + 1,
+      events: [...(current.events ?? []), eventFor('recount-started', `Recontagem ${current.recounts + 1} iniciada`, 'Contagens anteriores preservadas no histórico.', current.counts)],
       counts: Object.fromEntries(current.products.map((product) => [product.sku, null])),
     }))
-    notify('Recontagem iniciada. As quantidades esperadas foram ocultadas novamente.')
+    notify(policy.mode === 'blind' ? 'Recontagem iniciada. As quantidades esperadas foram ocultadas novamente.' : 'Recontagem iniciada conforme a política de conferência aberta.')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
@@ -108,18 +132,35 @@ function App() {
       notify('A aprovação está bloqueada enquanto houver divergências.', 'error')
       return
     }
-    updateReceipt(receipt.id, (current) => ({ ...current, status: 'approved' }))
+    updateReceipt(receipt.id, (current) => ({ ...current, status: 'approved', events: [...(current.events ?? []), eventFor('approved', 'Recebimento aprovado')] }))
     notify(`${receipt.invoice} aprovada com sucesso.`, 'success')
   }
 
   const resetDemo = () => {
     if (!window.confirm('Restaurar todos os recebimentos fictícios? As conferências desta demonstração serão apagadas.')) return
     setReceipts(resetReceipts())
+    setPolicy(getReceiptPolicy())
     setSelectedId(null)
     setPage('dashboard')
     setQuery('')
     setFilter('all')
     notify('Dados da demonstração restaurados.', 'success')
+  }
+
+  const createReceipt = (receipt: Receipt) => {
+    setReceipts((current) => [receipt, ...current])
+    setSelectedId(receipt.id)
+    setPage('detail')
+    notify('Recebimento criado. Você já pode iniciar a conferência.', 'success')
+  }
+
+  const recordDecision = (receipt: Receipt, type: NonNullable<Receipt['decision']>['type'], reason: string) => {
+    updateReceipt(receipt.id, (current) => ({
+      ...current,
+      decision: { type, reason, date: new Date().toISOString() },
+      events: [...(current.events ?? []), eventFor('decision', `Decisão registrada: ${type === 'refused' ? 'recusar recebimento' : type === 'analysis' ? 'encaminhar para análise' : 'solicitar recebimento parcial'}`, reason)],
+    }))
+    notify('Decisão e motivo registrados no histórico. A divergência segue sem aprovação.', 'success')
   }
 
   return (
@@ -132,8 +173,9 @@ function App() {
             <button className={`nav-item ${page === 'dashboard' ? 'nav-active' : ''}`} onClick={() => navigate('dashboard')}><LayoutDashboard size={19} /> Visão geral</button>
             <button className={`nav-item ${page === 'receipts' || page === 'detail' ? 'nav-active' : ''}`} onClick={() => navigate('receipts')}><ClipboardList size={19} /> Recebimentos <span className="nav-count">{receipts.length}</span></button>
           </nav>
+          <button className={`nav-item ${page === 'settings' ? 'nav-active' : ''}`} onClick={() => navigate('settings')}><Settings size={19} /> Políticas</button>
           <div className="sidebar-section-label mt-10">ACESSO RÁPIDO</div>
-          <div className="sidebar-quick-card"><div className="quick-icon"><Sparkles size={17} /></div><div className="font-semibold text-white">Tudo sob controle</div><p>Conferência de ponta a ponta, com menos erros e mais clareza.</p><button onClick={() => openReceipt(receipts.find((r) => r.status === 'pending')?.id ?? receipts[0].id)}>Iniciar recebimento <ArrowRight size={14} /></button></div>
+          <div className="sidebar-quick-card"><div className="quick-icon"><Sparkles size={17} /></div><div className="font-semibold text-white">Tudo sob controle</div><p>Conferência de ponta a ponta, com menos erros e mais clareza.</p><button onClick={() => navigate('new')}>Novo recebimento <ArrowRight size={14} /></button></div>
           <div className="sidebar-spacer" />
           <button className="sidebar-help" onClick={resetDemo}><RotateCcw size={17} /> Restaurar demonstração</button>
           <div className="sidebar-profile"><div className="profile-avatar">CF</div><div className="min-w-0"><div className="font-semibold text-white text-sm">Equipe ConfereFlow</div><div className="text-xs text-slate-400">Ambiente de demonstração</div></div><ChevronDown size={16} className="ml-auto text-slate-400" /></div>
@@ -144,14 +186,16 @@ function App() {
 
       <div className="main-column">
         <header className="topbar">
-          <div className="flex items-center gap-3"><button className="mobile-menu-button" aria-label="Abrir menu" onClick={() => setMobileMenuOpen(true)}><Menu size={22} /></button><span className="topbar-path">Workspace</span><ChevronRight size={15} className="text-slate-300" /><span className="topbar-current">{page === 'dashboard' ? 'Visão geral' : page === 'receipts' ? 'Recebimentos' : selected?.invoice ?? 'Recebimento'}</span></div>
-          <div className="topbar-actions"><span className="demo-pill"><span className="demo-pulse" /> Ambiente de demonstração</span><span className="topbar-divider" /><button className="topbar-icon" title="Os dados são fictícios e ficam salvos neste navegador" onClick={() => notify('Os dados desta demonstração ficam salvos apenas neste navegador.')}><CircleHelp size={19} /></button><button className="topbar-icon" title="Nenhuma nova notificação" onClick={() => notify('Você está em dia. Nenhuma nova notificação.')}><Bell size={19} /></button><span className="topbar-avatar">CF</span></div>
+          <div className="flex items-center gap-3"><button className="mobile-menu-button" aria-label="Abrir menu" onClick={() => setMobileMenuOpen(true)}><Menu size={22} /></button><span className="topbar-path">Workspace</span><ChevronRight size={15} className="text-slate-300" /><span className="topbar-current">{page === 'dashboard' ? 'Visão geral' : page === 'receipts' ? 'Recebimentos' : page === 'new' ? 'Novo recebimento' : page === 'settings' ? 'Políticas' : selected?.invoice ?? 'Recebimento'}</span></div>
+          <div className="topbar-actions"><span className="demo-pill"><span className="demo-pulse" /> Ambiente de demonstração</span><span className="topbar-divider" /><button className="topbar-icon" title="Os dados são fictícios e ficam salvos neste navegador" onClick={() => notify('Os dados ficam salvos apenas neste navegador e não são sincronizados entre aparelhos.')}><CircleHelp size={19} /></button><button className="topbar-icon" title="Nenhuma nova notificação" onClick={() => notify('Você está em dia. Nenhuma nova notificação.')}><Bell size={19} /></button><span className="topbar-avatar">CF</span></div>
         </header>
 
         <main className="content-area">
           {page === 'dashboard' && <Dashboard receipts={receipts} onOpen={openReceipt} onNavigate={navigate} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} />}
-          {page === 'receipts' && <ReceiptsPage receipts={receipts} onOpen={openReceipt} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} />}
-          {page === 'detail' && selected && <ReceiptDetail receipt={selected} onBack={() => navigate('receipts')} onBegin={() => beginCount(selected)} onChangeCount={(sku, value) => changeCount(selected, sku, value)} onFinish={() => finishCount(selected)} onRecount={() => recount(selected)} onApprove={() => approve(selected)} notify={notify} />}
+          {page === 'receipts' && <ReceiptsPage receipts={receipts} onOpen={openReceipt} onNew={() => navigate('new')} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} />}
+          {page === 'new' && <NewReceipt onCancel={() => navigate('receipts')} onCreate={createReceipt} notify={notify} />}
+          {page === 'settings' && <PolicySettings policy={policy} onSave={(value) => { setPolicy(value); notify('Políticas atualizadas para os próximos recebimentos.', 'success') }} locked={countInProgress} onBack={() => navigate('dashboard')} />}
+          {page === 'detail' && selected && <ReceiptDetail receipt={selected} policy={policy} onBack={() => navigate('receipts')} onBegin={() => beginCount(selected)} onChangeCount={(sku, value) => changeCount(selected, sku, value)} onFinish={() => finishCount(selected)} onRecount={() => recount(selected)} onApprove={() => approve(selected)} onDecision={(type, reason) => recordDecision(selected, type, reason)} notify={notify} />}
           {page === 'detail' && !selected && <div className="empty-state">Recebimento não encontrado. <button className="text-teal-700 underline" onClick={() => navigate('receipts')}>Voltar à lista</button></div>}
         </main>
       </div>
@@ -167,9 +211,8 @@ function Dashboard({ receipts, onOpen, onNavigate, query, setQuery, filter, setF
   const pending = receipts.filter((receipt) => ['pending', 'counting', 'ready'].includes(receipt.status)).length
   const approved = receipts.filter((receipt) => receipt.status === 'approved').length
   const discrepancy = receipts.filter((receipt) => receipt.status === 'discrepancy').length
-  const next = receipts.find((receipt) => receipt.status === 'pending')
   return <>
-    <div className="page-heading"><div><div className="eyebrow">PAINEL DE CONTROLE <span className="eyebrow-line" /></div><h1>Visão geral</h1><p>Acompanhe seus recebimentos e mantenha cada entrega no caminho certo.</p></div><button className="primary-button heading-action" onClick={() => next ? onOpen(next.id) : onNavigate('receipts')}><Plus size={18} /> Iniciar recebimento</button></div>
+    <div className="page-heading"><div><div className="eyebrow">PAINEL DE CONTROLE <span className="eyebrow-line" /></div><h1>Visão geral</h1><p>Acompanhe seus recebimentos e mantenha cada entrega no caminho certo.</p></div><button className="primary-button heading-action" onClick={() => onNavigate('new')}><Plus size={18} /> Novo recebimento</button></div>
 
     <div className="metrics-grid">
       <Metric label="Total de notas fiscais" value={receipts.length} icon={<FileText size={20} />} tone="slate" foot="Documentos registrados" />
@@ -178,7 +221,7 @@ function Dashboard({ receipts, onOpen, onNavigate, query, setQuery, filter, setF
       <Metric label="Com divergência" value={discrepancy} icon={<AlertCircle size={20} />} tone="rose" foot="Precisam de atenção" />
     </div>
 
-    <div className="spotlight-card"><div className="spotlight-grid" /><div className="spotlight-content"><span className="spotlight-tag"><span /> PROCESSO INTELIGENTE</span><h2>Receba com confiança.<br /><span>Confira com precisão.</span></h2><p>Da chegada da nota à aprovação final, cada etapa fica registrada e as diferenças aparecem na hora certa.</p><button onClick={() => next ? onOpen(next.id) : onNavigate('receipts')}>Começar uma conferência <ArrowRight size={17} /></button></div><div className="spotlight-illustration" aria-hidden="true"><div className="illustration-orbit orbit-one" /><div className="illustration-orbit orbit-two" /><div className="illustration-card"><div className="illustration-card-head"><span className="illustration-mini-icon"><Package size={21} /></span><span className="illustration-lines"><i /><i /></span><span className="illustration-check"><Check size={16} /></span></div><div className="illustration-divider" /><div className="illustration-row"><span className="illustration-dot" /><span className="illustration-bar long" /><span className="illustration-tick"><Check size={12} /></span></div><div className="illustration-row"><span className="illustration-dot" /><span className="illustration-bar" /><span className="illustration-tick"><Check size={12} /></span></div><div className="illustration-row"><span className="illustration-dot" /><span className="illustration-bar medium" /><span className="illustration-tick"><Check size={12} /></span></div></div><div className="floating-scan"><Barcode size={25} /></div><div className="floating-approved"><CheckCircle2 size={17} /> Conferido</div></div></div>
+    <div className="spotlight-card"><div className="spotlight-grid" /><div className="spotlight-content"><span className="spotlight-tag"><span /> PROCESSO INTELIGENTE</span><h2>Receba com confiança.<br /><span>Confira com precisão.</span></h2><p>Da chegada da nota à aprovação final, cada etapa fica registrada e as diferenças aparecem na hora certa.</p><button onClick={() => onNavigate('new')}>Começar um recebimento <ArrowRight size={17} /></button></div><div className="spotlight-illustration" aria-hidden="true"><div className="illustration-orbit orbit-one" /><div className="illustration-orbit orbit-two" /><div className="illustration-card"><div className="illustration-card-head"><span className="illustration-mini-icon"><Package size={21} /></span><span className="illustration-lines"><i /><i /></span><span className="illustration-check"><Check size={16} /></span></div><div className="illustration-divider" /><div className="illustration-row"><span className="illustration-dot" /><span className="illustration-bar long" /><span className="illustration-tick"><Check size={12} /></span></div><div className="illustration-row"><span className="illustration-dot" /><span className="illustration-bar" /><span className="illustration-tick"><Check size={12} /></span></div><div className="illustration-row"><span className="illustration-dot" /><span className="illustration-bar medium" /><span className="illustration-tick"><Check size={12} /></span></div></div><div className="floating-scan"><Barcode size={25} /></div><div className="floating-approved"><CheckCircle2 size={17} /> Conferido</div></div></div>
 
     <ReceiptTable receipts={receipts} onOpen={onOpen} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} compact onAll={() => onNavigate('receipts')} />
   </>
@@ -188,10 +231,10 @@ function Metric({ label, value, icon, tone, foot }: { label: string; value: numb
   return <div className="metric-card"><div className="metric-top"><IconBox tone={tone}>{icon}</IconBox><ArrowUpRight size={17} className="text-slate-300" /></div><div className="metric-value">{String(value).padStart(2, '0')}</div><div className="metric-label">{label}</div><div className="metric-foot">{foot}</div></div>
 }
 
-function ReceiptsPage({ receipts, onOpen, query, setQuery, filter, setFilter }: {
-  receipts: Receipt[]; onOpen: (id: string) => void; query: string; setQuery: (value: string) => void; filter: Filter; setFilter: (value: Filter) => void
+function ReceiptsPage({ receipts, onOpen, onNew, query, setQuery, filter, setFilter }: {
+  receipts: Receipt[]; onOpen: (id: string) => void; onNew: () => void; query: string; setQuery: (value: string) => void; filter: Filter; setFilter: (value: Filter) => void
 }) {
-  return <><div className="page-heading"><div><div className="eyebrow">OPERAÇÃO <span className="eyebrow-line" /></div><h1>Recebimentos</h1><p>Consulte documentos, acompanhe conferências e resolva pendências.</p></div><span className="heading-count">{receipts.length} documentos</span></div><ReceiptTable receipts={receipts} onOpen={onOpen} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} /></>
+  return <><div className="page-heading"><div><div className="eyebrow">OPERAÇÃO <span className="eyebrow-line" /></div><h1>Recebimentos</h1><p>Consulte documentos, acompanhe conferências e resolva pendências.</p></div><button className="primary-button heading-action" onClick={onNew}><Plus size={17} /> Novo recebimento</button></div><ReceiptTable receipts={receipts} onOpen={onOpen} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} /></>
 }
 
 function ReceiptTable({ receipts, onOpen, query, setQuery, filter, setFilter, compact = false, onAll }: {
@@ -211,14 +254,18 @@ function ReceiptTable({ receipts, onOpen, query, setQuery, filter, setFilter, co
   </section>
 }
 
-function ReceiptDetail({ receipt, onBack, onBegin, onChangeCount, onFinish, onRecount, onApprove, notify }: {
-  receipt: Receipt; onBack: () => void; onBegin: () => void; onChangeCount: (sku: string, value: number | null) => void; onFinish: () => void; onRecount: () => void; onApprove: () => void; notify: (message: string, tone?: 'success' | 'error' | 'info') => void
+function ReceiptDetail({ receipt, policy, onBack, onBegin, onChangeCount, onFinish, onRecount, onApprove, onDecision, notify }: {
+  receipt: Receipt; policy: ReceiptPolicy; onBack: () => void; onBegin: () => void; onChangeCount: (sku: string, value: number | null) => void; onFinish: () => void; onRecount: () => void; onApprove: () => void; onDecision: (type: NonNullable<Receipt['decision']>['type'], reason: string) => void; notify: (message: string, tone?: 'success' | 'error' | 'info') => void
 }) {
   const [scan, setScan] = useState('')
+  const [decisionReason, setDecisionReason] = useState('')
   const scanRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { setScan(''); setDecisionReason('') }, [receipt.id])
   const completedCount = receipt.products.filter((product) => receipt.counts[product.sku] !== null && receipt.counts[product.sku] !== undefined).length
   const showResult = ['discrepancy', 'ready', 'approved'].includes(receipt.status)
   const issues = receipt.products.filter((product) => issuesFor(product, receipt.counts[product.sku] ?? null).length > 0)
+  const purchaseOrderCompared = receipt.products.every((product) => product.ordered !== null)
+  const canRecordDecision = !policy.recountRequired || receipt.recounts > 0
 
   const submitScan = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -226,6 +273,7 @@ function ReceiptDetail({ receipt, onBack, onBegin, onChangeCount, onFinish, onRe
     if (!code) { notify('Digite ou leia um código para registrar o produto.', 'error'); return }
     const product = receipt.products.find((item) => item.barcode.toLowerCase() === code || item.sku.toLowerCase() === code)
     if (!product) { notify('Produto não encontrado neste recebimento. Confira o código e tente novamente.', 'error'); return }
+    if ((receipt.counts[product.sku] ?? 0) >= 99999999) { notify('A quantidade máxima deste campo foi atingida.', 'error'); return }
     onChangeCount(product.sku, (receipt.counts[product.sku] ?? 0) + 1)
     setScan('')
     notify(`1 unidade de ${product.name} registrada.`, 'success')
@@ -234,20 +282,183 @@ function ReceiptDetail({ receipt, onBack, onBegin, onChangeCount, onFinish, onRe
 
   return <div className="detail-page"><button className="back-link" onClick={onBack}><ArrowLeft size={17} /> Voltar para recebimentos</button><div className="detail-heading"><div><div className="eyebrow">RECEBIMENTO <span className="eyebrow-line" /></div><div className="flex flex-wrap items-center gap-3"><h1>{receipt.invoice}</h1><StatusBadge status={receipt.status} /></div><p>Identificação {receipt.id} <span className="px-1.5 text-slate-300">•</span> {receipt.date}</p></div></div>
 
-    <div className="detail-info-grid"><InfoCard label="FORNECEDOR" value={receipt.supplier} extra="Origem da mercadoria" icon={<Package size={19} />} tone="violet" /><InfoCard label="PEDIDO DE COMPRA" value={receipt.order} extra="Documento relacionado" icon={<ClipboardList size={19} />} tone="sky" /><InfoCard label="LOCAL DE ENTREGA" value={receipt.branch} extra="Destino do recebimento" icon={<PackageCheck size={19} />} tone="teal" /></div>
+    <div className="detail-info-grid"><InfoCard label="FORNECEDOR" value={receipt.supplier} extra="Origem da mercadoria" icon={<Package size={19} />} tone="violet" /><InfoCard label="PEDIDO DE COMPRA" value={receipt.order} extra={receipt.source === 'xml' ? 'Não veio vinculado no XML' : 'Documento relacionado'} icon={<ClipboardList size={19} />} tone="sky" /><InfoCard label="LOCAL DE ENTREGA" value={receipt.branch} extra="Destino do recebimento" icon={<PackageCheck size={19} />} tone="teal" /></div>
+    {(receipt.series || receipt.accessKey || receipt.recipient) && <div className="nfe-meta">{receipt.series && <div><span>SÉRIE</span><strong>{receipt.series}</strong></div>}{receipt.recipient && <div><span>DESTINATÁRIO</span><strong>{receipt.recipient}</strong></div>}{receipt.accessKey && <div className="nfe-key"><span>CHAVE DE ACESSO</span><strong>{receipt.accessKey}</strong></div>}</div>}
 
-    <div className="process-strip"><div className="process-label">ETAPAS DO PROCESSO</div><div className="process-steps"><Step number="01" label="Recebimento" active done /><span className="step-line" /><Step number="02" label="Conferência cega" active={receipt.status === 'counting'} done={showResult} /><span className="step-line" /><Step number="03" label="Resultado e aprovação" active={showResult} done={receipt.status === 'approved'} /></div></div>
+    <div className="process-strip"><div className="process-label">ETAPAS DO PROCESSO</div><div className="process-steps"><Step number="01" label="Recebimento" active done /><span className="step-line" /><Step number="02" label={`Conferência ${policy.mode === 'blind' ? 'cega' : 'aberta'}`} active={receipt.status === 'counting'} done={showResult} /><span className="step-line" /><Step number="03" label="Resultado e decisão" active={showResult} done={receipt.status === 'approved'} /></div></div>
 
-    {receipt.status === 'pending' && <section className="workflow-card"><div className="workflow-head"><IconBox><ClipboardCheck size={22} /></IconBox><div><div className="section-title">Pronto para receber</div><p>Confira a identificação do documento e inicie a conferência dos produtos.</p></div></div><div className="blind-note"><ShieldCheck size={20} /><div><strong>Conferência cega</strong><p>As quantidades do pedido e da nota fiscal ficam ocultas durante a contagem para evitar influência na conferência.</p></div></div><ProductList products={receipt.products} /><div className="workflow-footer"><span><Package size={16} /> {receipt.products.length} produtos neste recebimento</span><button className="primary-button" onClick={onBegin}>Iniciar conferência <ArrowRight size={18} /></button></div></section>}
+    {receipt.status === 'pending' && <section className="workflow-card"><div className="workflow-head"><IconBox><ClipboardCheck size={22} /></IconBox><div><div className="section-title">Pronto para receber</div><p>Confira a identificação do documento e inicie a conferência dos produtos.</p></div></div><div className="blind-note"><ShieldCheck size={20} /><div><strong>Conferência {policy.mode === 'blind' ? 'cega' : 'aberta'}</strong><p>{policy.mode === 'blind' ? 'As quantidades do pedido e da nota fiscal ficam ocultas durante a contagem para evitar influência na conferência.' : 'As quantidades do pedido e da nota fiscal ficarão visíveis durante a contagem.'}</p></div></div><ProductList products={receipt.products} /><div className="workflow-footer"><span><Package size={16} /> {receipt.products.length} produtos neste recebimento</span><button className="primary-button" onClick={onBegin}>Iniciar conferência <ArrowRight size={18} /></button></div></section>}
 
-    {receipt.status === 'counting' && <section className="workflow-card"><div className="workflow-head"><IconBox tone="sky"><Barcode size={22} /></IconBox><div><div className="section-title">Conferência cega {receipt.recounts > 0 && <span className="recount-label">{receipt.recounts}ª recontagem</span>}</div><p>Registre somente o que chegou fisicamente. As quantidades esperadas aparecerão após concluir.</p></div></div><div className="count-progress"><div className="flex items-center justify-between"><span>Progresso da conferência</span><strong>{completedCount} de {receipt.products.length} produtos</strong></div><div className="progress-track"><div style={{ width: `${(completedCount / receipt.products.length) * 100}%` }} /></div></div><form className="scan-form" onSubmit={submitScan}><label htmlFor="barcode-input">Leitura por código de barras ou SKU</label><div className="scan-input-row"><div className="scan-input"><Barcode size={21} /><input ref={scanRef} id="barcode-input" value={scan} onChange={(event) => setScan(event.target.value)} placeholder="Digite ou escaneie um código e pressione Enter" autoComplete="off" /></div><button type="submit" className="secondary-button">Registrar unidade <ArrowRight size={16} /></button></div><p>Cada leitura soma 1 unidade. Você também pode informar a quantidade manualmente abaixo.</p></form><div className="count-list"><div className="count-list-head"><span>PRODUTO</span><span>QUANTIDADE RECEBIDA</span></div>{receipt.products.map((product, index) => <CountRow key={product.sku} product={product} index={index} value={receipt.counts[product.sku] ?? null} onChange={(value) => onChangeCount(product.sku, value)} />)}</div><div className="workflow-footer"><span><ShieldCheck size={17} /> Quantidades esperadas ocultas até a conclusão</span><button className="primary-button" onClick={onFinish} disabled={completedCount < receipt.products.length}>Concluir conferência <ArrowRight size={18} /></button></div></section>}
+    {receipt.status === 'counting' && <section className="workflow-card"><div className="workflow-head"><IconBox tone="sky"><Barcode size={22} /></IconBox><div><div className="section-title">Conferência {policy.mode === 'blind' ? 'cega' : 'aberta'} {receipt.recounts > 0 && <span className="recount-label">{receipt.recounts}ª recontagem</span>}</div><p>{policy.mode === 'blind' ? 'Registre somente o que chegou fisicamente. As quantidades esperadas aparecerão após concluir.' : 'As quantidades esperadas estão visíveis para apoiar a conferência.'}</p></div></div><div className="count-progress"><div className="flex items-center justify-between"><span>Progresso da conferência</span><strong>{completedCount} de {receipt.products.length} produtos</strong></div><div className="progress-track"><div style={{ width: `${(completedCount / receipt.products.length) * 100}%` }} /></div></div><form className="scan-form" onSubmit={submitScan}><label htmlFor="barcode-input">Leitura por código de barras ou SKU</label><div className="scan-input-row"><div className="scan-input"><Barcode size={21} /><input ref={scanRef} id="barcode-input" value={scan} onChange={(event) => setScan(event.target.value)} placeholder="Digite ou escaneie um código e pressione Enter" autoComplete="off" /></div><button type="submit" className="secondary-button">Registrar unidade <ArrowRight size={16} /></button></div><p>Cada leitura soma 1 unidade. Você também pode informar a quantidade manualmente abaixo.</p></form><div className="count-list"><div className="count-list-head"><span>PRODUTO</span><span>QUANTIDADE RECEBIDA</span></div>{receipt.products.map((product, index) => <CountRow key={`${product.sku}-${index}`} product={product} index={index} value={receipt.counts[product.sku] ?? null} expected={policy.mode === 'open' ? `${product.ordered ?? '—'} / ${product.invoiced} ${product.unit}` : undefined} onChange={(value) => onChangeCount(product.sku, value)} />)}</div><div className="workflow-footer"><span><ShieldCheck size={17} /> {policy.mode === 'blind' ? 'Quantidades esperadas ocultas até a conclusão' : 'Conferência aberta conforme a política da empresa'}</span><button className="primary-button" onClick={onFinish} disabled={completedCount < receipt.products.length}>Concluir conferência <ArrowRight size={18} /></button></div></section>}
 
     {showResult && <section className="workflow-card result-card"><div className="workflow-head"><IconBox tone={receipt.status === 'discrepancy' ? 'rose' : 'teal'}>{receipt.status === 'discrepancy' ? <AlertCircle size={22} /> : <CheckCircle2 size={22} />}</IconBox><div><div className="section-title">{receipt.status === 'approved' ? 'Recebimento aprovado' : 'Resultado da conferência'}</div><p>Comparativo entre pedido, nota fiscal e quantidade recebida.</p></div></div>
-      {receipt.status === 'discrepancy' ? <div className="result-alert alert-error"><AlertCircle size={23} /><div><strong>{issues.length} {issues.length === 1 ? 'produto precisa' : 'produtos precisam'} de atenção</strong><p>Há diferença entre os documentos ou na contagem física. Faça uma recontagem antes de aprovar.</p></div></div> : <div className="result-alert alert-success"><CheckCircle2 size={23} /><div><strong>{receipt.status === 'approved' ? 'Tudo certo. Recebimento aprovado!' : 'Conferência sem divergências'}</strong><p>{receipt.status === 'approved' ? 'As quantidades conferidas foram validadas e este recebimento foi concluído.' : 'Pedido, nota fiscal e contagem física estão alinhados. Você já pode aprovar o recebimento.'}</p></div></div>}
-      <div className="mobile-scroll-hint">Deslize a tabela para comparar todas as quantidades <ArrowRight size={14} /></div><div className="table-scroll"><table className="result-table"><thead><tr><th>PRODUTO</th><th>PEDIDO</th><th>NOTA FISCAL</th><th>RECEBIDO</th><th>RESULTADO</th></tr></thead><tbody>{receipt.products.map((product) => { const found = issuesFor(product, receipt.counts[product.sku] ?? null); return <tr key={product.sku}><td><span className="document-primary">{product.name}</span><span className="document-secondary">{product.detail} · {product.sku}</span></td><td>{product.ordered} <span className="text-slate-400">{product.unit}</span></td><td>{product.invoiced} <span className="text-slate-400">{product.unit}</span></td><td className={found.length ? 'font-semibold text-rose-600' : 'font-semibold text-slate-800'}>{receipt.counts[product.sku] ?? '—'} <span className="font-normal text-slate-400">{product.unit}</span></td><td><div className="issue-list">{found.length ? found.map((issue) => <span className="issue-badge" key={issue}>{issue}</span>) : <span className="ok-badge"><Check size={13} /> Correto</span>}</div></td></tr> })}</tbody></table></div>
+      {receipt.status === 'discrepancy' ? <div className="result-alert alert-error"><AlertCircle size={23} /><div><strong>{issues.length} {issues.length === 1 ? 'produto precisa' : 'produtos precisam'} de atenção</strong><p>Há diferença entre os documentos ou na contagem física. Registre uma recontagem ou decisão conforme a política da empresa.</p></div></div> : <div className="result-alert alert-success"><CheckCircle2 size={23} /><div><strong>{receipt.status === 'approved' ? 'Tudo certo. Recebimento aprovado!' : 'Conferência sem divergências'}</strong><p>{receipt.status === 'approved' ? 'As quantidades conferidas foram validadas e este recebimento foi concluído.' : purchaseOrderCompared ? 'Pedido, nota fiscal e contagem física estão alinhados. Você já pode aprovar o recebimento.' : 'A contagem física coincide com a NF-e. O pedido de compra não está vinculado para comparação.'}</p></div></div>}
+      <div className="mobile-scroll-hint">Deslize a tabela para comparar todas as quantidades <ArrowRight size={14} /></div><div className="table-scroll"><table className="result-table"><thead><tr><th>PRODUTO</th><th>PEDIDO</th><th>NOTA FISCAL</th><th>RECEBIDO</th><th>RESULTADO</th></tr></thead><tbody>{receipt.products.map((product) => { const found = issuesFor(product, receipt.counts[product.sku] ?? null); return <tr key={product.sku}><td><span className="document-primary">{product.name}</span><span className="document-secondary">{product.detail} · {product.sku}</span></td><td>{product.ordered ?? '—'} <span className="text-slate-400">{product.ordered === null ? '' : product.unit}</span></td><td>{product.invoiced} <span className="text-slate-400">{product.unit}</span></td><td className={found.length ? 'font-semibold text-rose-600' : 'font-semibold text-slate-800'}>{receipt.counts[product.sku] ?? '—'} <span className="font-normal text-slate-400">{product.unit}</span></td><td><div className="issue-list">{found.length ? found.map((issue, index) => <span className="issue-badge" key={`${issue}-${index}`}>{issue}</span>) : <span className="ok-badge"><Check size={13} /> Correto</span>}</div></td></tr> })}</tbody></table></div>
       {receipt.status === 'discrepancy' && <div className="document-note"><AlertCircle size={16} /><span>Divergências entre pedido e nota fiscal exigem correção dos documentos na origem; a recontagem corrige apenas a quantidade física.</span></div>}
+      {receipt.status === 'discrepancy' && <section className="decision-panel"><div className="section-title">Registrar decisão da empresa</div><p>Uma decisão não aprova a divergência. Informe o motivo para manter o histórico operacional.</p>{!canRecordDecision && <div className="decision-gate"><RotateCcw size={16} /> A política exige uma recontagem concluída antes de registrar a decisão.</div>}{receipt.decision && <div className="decision-record"><strong>Última decisão: {receipt.decision.type === 'refused' ? 'Recebimento recusado' : receipt.decision.type === 'analysis' ? 'Encaminhado para análise' : 'Recebimento parcial solicitado'}</strong><span>{receipt.decision.reason}</span></div>}<label className="form-field">Motivo<textarea value={decisionReason} onChange={(event) => setDecisionReason(event.target.value)} placeholder="Descreva a decisão e o motivo" rows={3} /></label><div className="decision-actions"><button className="secondary-button" disabled={!canRecordDecision || !decisionReason.trim()} onClick={() => onDecision('refused', decisionReason.trim())}>Recusar recebimento</button><button className="secondary-button" disabled={!canRecordDecision || !decisionReason.trim()} onClick={() => onDecision('analysis', decisionReason.trim())}>Encaminhar para análise</button>{policy.allowPartial && <button className="primary-button" disabled={!canRecordDecision || !decisionReason.trim()} onClick={() => onDecision('partial', decisionReason.trim())}>Solicitar recebimento parcial</button>}</div></section>}
       <div className="workflow-footer result-footer"><span>{receipt.recounts > 0 ? `${receipt.recounts} ${receipt.recounts === 1 ? 'recontagem realizada' : 'recontagens realizadas'}` : `${receipt.products.length} produtos conferidos`}</span><div className="flex flex-wrap gap-2.5">{receipt.status !== 'approved' && <button className="secondary-button" onClick={onRecount}><RotateCcw size={17} /> Recontar produtos</button>}{receipt.status === 'discrepancy' && <button className="primary-button" disabled title="Resolva todas as divergências antes de aprovar"><Check size={17} /> Aprovação bloqueada</button>}{receipt.status === 'ready' && <button className="primary-button" onClick={onApprove}><Check size={17} /> Aprovar recebimento</button>}{receipt.status === 'approved' && <span className="approved-seal"><CheckCircle2 size={17} /> Aprovado</span>}</div></div>
     </section>}
+    <section className="workflow-card history-card"><div className="workflow-head"><IconBox tone="sky"><History size={21} /></IconBox><div><div className="section-title">Histórico do recebimento</div><p>Registro local das etapas, recontagens e decisões.</p></div></div>{receipt.events?.length ? <ol className="history-list">{[...receipt.events].reverse().map((item) => <li key={item.id}><span className="history-dot" /><div><strong>{item.label}</strong>{item.detail && <p>{item.detail}</p>}<time>{new Date(item.date).toLocaleString('pt-BR')}</time>{item.counts && <details><summary>Ver quantidades registradas</summary><ul>{receipt.products.map((product) => <li key={product.sku}>{product.name}: {item.counts?.[product.sku] ?? 'não informado'} {product.unit}</li>)}</ul></details>}</div></li>)}</ol> : <p className="history-empty">Nenhuma ação registrada antes desta versão. As próximas etapas serão salvas aqui.</p>}</section>
+  </div>
+}
+
+type DraftProduct = { sku: string; barcode: string; name: string; unit: string; ordered: string; invoiced: string }
+
+function NewReceipt({ onCancel, onCreate, notify }: { onCancel: () => void; onCreate: (receipt: Receipt) => void; notify: (message: string, tone?: 'success' | 'error' | 'info') => void }) {
+  const [method, setMethod] = useState<'xml' | 'key' | 'manual'>('xml')
+  const [key, setKey] = useState('')
+  const [cameraMessage, setCameraMessage] = useState('')
+  const [cameraActive, setCameraActive] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [supplier, setSupplier] = useState('')
+  const [invoice, setInvoice] = useState('')
+  const [order, setOrder] = useState('')
+  const [branch, setBranch] = useState('')
+  const [products, setProducts] = useState<DraftProduct[]>([{ sku: '', barcode: '', name: '', unit: 'un', ordered: '', invoiced: '' }])
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const cameraRef = useRef<MediaStream | null>(null)
+  const scanTimer = useRef<number | null>(null)
+
+  useEffect(() => () => {
+    if (scanTimer.current !== null) window.clearInterval(scanTimer.current)
+    cameraRef.current?.getTracks().forEach((track) => track.stop())
+  }, [])
+
+  const handleFile = async (file?: File) => {
+    if (!file) return
+    if (!/\.xml$/i.test(file.name) && file.type !== 'text/xml' && file.type !== 'application/xml') {
+      notify('Selecione um arquivo XML de NF-e.', 'error')
+      return
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      notify('O XML excede o limite de 10 MB deste protótipo. Divida ou reduza o arquivo e tente novamente.', 'error')
+      return
+    }
+    setBusy(true)
+    const started = performance.now()
+    try {
+      const text = await file.text()
+      const parsed = parseNfeXml(text)
+      const receipt = receiptFromNfe(parsed, newReceiptId())
+      onCreate(receipt)
+      notify(`XML lido localmente em ${(performance.now() - started).toFixed(0)} ms. Nenhum dado foi enviado a um servidor.`, 'success')
+    } catch (error) {
+      notify(error instanceof NfeParseError ? error.message : 'Não foi possível abrir o XML selecionado.', 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const confirmKey = () => {
+    const result = validateAccessKey(key)
+    if (!result.valid) { notify(result.message ?? 'Chave inválida.', 'error'); return }
+    setMethod('manual')
+    notify('Chave validada. Ela identifica a NF-e, mas não recupera produtos; informe os itens manualmente ou selecione o XML.', 'info')
+  }
+
+  const startCamera = async () => {
+    const BarcodeDetectorCtor = (window as unknown as { BarcodeDetector?: new (options: { formats: string[] }) => { detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue: string }>> } }).BarcodeDetector
+    if (!BarcodeDetectorCtor || !navigator.mediaDevices?.getUserMedia) {
+      setCameraMessage('A leitura por câmera não é compatível com este navegador. Digite a chave ou use um leitor que funcione como teclado.')
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+      cameraRef.current = stream
+      setCameraActive(true)
+      if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play() }
+      const detector = new BarcodeDetectorCtor({ formats: ['code_128'] })
+      setCameraMessage('Aponte para o código CODE-128 da DANFE.')
+      scanTimer.current = window.setInterval(async () => {
+        if (!videoRef.current) return
+        try {
+          const result = await detector.detect(videoRef.current)
+          if (result[0]?.rawValue) {
+            setKey(result[0].rawValue.replace(/\D/g, ''))
+            setCameraMessage('Código lido. Valide a chave para continuar.')
+            setCameraActive(false)
+            if (scanTimer.current !== null) window.clearInterval(scanTimer.current)
+            cameraRef.current?.getTracks().forEach((track) => track.stop())
+          }
+        } catch { setCameraMessage('Não foi possível ler o código. Tente aproximar a câmera ou digite a chave.') }
+      }, 400)
+    } catch {
+      cameraRef.current?.getTracks().forEach((track) => track.stop())
+      cameraRef.current = null
+      setCameraActive(false)
+      setCameraMessage('Não foi possível acessar a câmera. Verifique a permissão do navegador e tente novamente.')
+    }
+  }
+
+  const stopCamera = () => {
+    if (scanTimer.current !== null) window.clearInterval(scanTimer.current)
+    scanTimer.current = null
+    cameraRef.current?.getTracks().forEach((track) => track.stop())
+    cameraRef.current = null
+    setCameraActive(false)
+  }
+
+  const updateProduct = (index: number, field: keyof DraftProduct, value: string) => setProducts((current) => current.map((product, row) => row === index ? { ...product, [field]: value } : product))
+  const saveManual = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const cleanSupplier = supplier.trim()
+    const cleanInvoice = invoice.trim()
+    if (!cleanSupplier || !cleanInvoice) { notify('Informe o fornecedor e o número da nota.', 'error'); return }
+    if (key && !validateAccessKey(key).valid) { notify('A chave informada ainda não é válida. Corrija-a antes de vincular ao recebimento.', 'error'); return }
+    const prepared: Product[] = []
+    for (const [index, product] of products.entries()) {
+      const ordered = Number(product.ordered.replace(',', '.'))
+      const invoiced = Number(product.invoiced.replace(',', '.'))
+      if (!product.sku.trim() || !product.name.trim() || !product.unit.trim() || product.ordered === '' || product.invoiced === '' || !Number.isFinite(ordered) || !Number.isFinite(invoiced) || ordered < 0 || invoiced < 0 || ordered > 99999999 || invoiced > 99999999) {
+        notify(`Complete código, descrição, unidade e quantidades válidas no item ${index + 1}.`, 'error')
+        return
+      }
+      if (prepared.some((item) => item.sku === product.sku.trim())) { notify('Cada produto precisa ter um código único neste recebimento.', 'error'); return }
+      prepared.push({ sku: product.sku.trim(), barcode: product.barcode.trim(), name: product.name.trim(), detail: 'Cadastro manual', unit: product.unit.trim(), ordered, invoiced })
+    }
+    const timestamp = new Date()
+    const initials = cleanSupplier.split(/\s+/).slice(0, 2).map((part) => part[0].toUpperCase()).join('')
+    const receipt: Receipt = {
+      id: newReceiptId(),
+      invoice: `NF-e ${cleanInvoice}`, supplier: cleanSupplier, supplierInitials: initials, supplierColor: 'teal', order: order.trim() || 'Sem pedido vinculado', branch: branch.trim() || 'Unidade não informada',
+      date: timestamp.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }), status: 'pending', source: 'manual', products: prepared,
+      counts: Object.fromEntries(prepared.map((product) => [product.sku, null])), recounts: 0,
+      accessKey: key.trim() || undefined, events: [eventFor('created', 'Recebimento cadastrado manualmente')],
+    }
+    onCreate(receipt)
+  }
+
+  return <div className="new-receipt-page">
+    <button className="back-link" onClick={onCancel}><ArrowLeft size={17} /> Voltar</button>
+    <div className="page-heading"><div><div className="eyebrow">RECEBIMENTO <span className="eyebrow-line" /></div><h1>Novo recebimento</h1><p>Escolha como identificar a nota. Os dados ficam apenas neste navegador.</p></div></div>
+    <section className="workflow-card"><div className="method-tabs" role="tablist" aria-label="Forma de identificar a nota">
+      <button role="tab" aria-selected={method === 'xml'} className={method === 'xml' ? 'method-tab method-tab-active' : 'method-tab'} onClick={() => { stopCamera(); setMethod('xml') }}><FileUp size={18} /> Importar XML</button>
+      <button role="tab" aria-selected={method === 'key'} className={method === 'key' ? 'method-tab method-tab-active' : 'method-tab'} onClick={() => setMethod('key')}><Barcode size={18} /> Chave de acesso</button>
+      <button role="tab" aria-selected={method === 'manual'} className={method === 'manual' ? 'method-tab method-tab-active' : 'method-tab'} onClick={() => { stopCamera(); setMethod('manual') }}><ClipboardList size={18} /> Cadastro manual</button>
+    </div>
+    {method === 'xml' && <div className="intake-panel"><div className="blind-note"><ShieldCheck size={20} /><div><strong>Processamento local</strong><p>O XML é lido neste navegador. Não enviamos documentos fiscais a serviços externos.</p></div></div><label className="upload-zone"><Upload size={27} /><strong>{busy ? 'Lendo documento…' : 'Escolha o XML da NF-e modelo 55'}</strong><span>Somente XML · até 10 MB · nenhum upload externo</span><input type="file" accept=".xml,text/xml,application/xml" disabled={busy} onChange={(event) => { void handleFile(event.target.files?.[0]); event.currentTarget.value = '' }} /></label></div>}
+    {method === 'key' && <div className="intake-panel"><p className="form-note">A chave de acesso identifica a nota, mas não fornece a lista de produtos. Depois de validá-la, importe o XML ou continue com cadastro manual.</p><label className="form-field">Chave de acesso (44 dígitos)<input value={key} onChange={(event) => setKey(event.target.value.replace(/\D/g, '').slice(0, 44))} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); confirmKey() } }} inputMode="numeric" maxLength={44} placeholder="Digite ou leia o código CODE-128 da DANFE" /></label><div className="camera-actions"><button className="secondary-button" onClick={() => void startCamera()}><Camera size={17} /> Ler com câmera</button><button className="primary-button" onClick={confirmKey}>Validar chave <ArrowRight size={16} /></button></div>{cameraMessage && <p className="form-note" role="status">{cameraMessage}</p>}<video ref={videoRef} hidden={!cameraActive} className="camera-preview" playsInline muted aria-label="Prévia da câmera" /></div>}
+    {method === 'manual' && <form className="manual-form" onSubmit={saveManual}>
+      <div className="form-grid"><label className="form-field">Fornecedor<input required value={supplier} onChange={(event) => setSupplier(event.target.value)} placeholder="Razão social ou nome" /></label><label className="form-field">Número da nota<input required value={invoice} onChange={(event) => setInvoice(event.target.value)} placeholder="Ex.: 005123" /></label><label className="form-field">Pedido de compra (opcional)<input value={order} onChange={(event) => setOrder(event.target.value)} placeholder="PC-2026-0001" /></label><label className="form-field">Unidade de destino<input value={branch} onChange={(event) => setBranch(event.target.value)} placeholder="Ex.: Unidade Centro" /></label></div>
+      <div className="manual-products-heading"><div><strong>Produtos</strong><span>Informe a quantidade do pedido e da NF para comparar após a contagem.</span></div><button type="button" className="secondary-button" onClick={() => setProducts((current) => [...current, { sku: '', barcode: '', name: '', unit: 'un', ordered: '', invoiced: '' }])}><Plus size={16} /> Adicionar item</button></div>
+      {products.map((product, index) => <div className="manual-product-row" key={index}><div className="form-grid"><label className="form-field">Código<input required value={product.sku} onChange={(event) => updateProduct(index, 'sku', event.target.value)} /></label><label className="form-field">Descrição<input required value={product.name} onChange={(event) => updateProduct(index, 'name', event.target.value)} /></label><label className="form-field">Unidade<input required value={product.unit} onChange={(event) => updateProduct(index, 'unit', event.target.value)} /></label><label className="form-field">Código de barras<input value={product.barcode} onChange={(event) => updateProduct(index, 'barcode', event.target.value)} /></label><label className="form-field">Qtd. pedido<input required type="text" inputMode="decimal" value={product.ordered} onChange={(event) => updateProduct(index, 'ordered', event.target.value)} /></label><label className="form-field">Qtd. NF<input required type="text" inputMode="decimal" value={product.invoiced} onChange={(event) => updateProduct(index, 'invoiced', event.target.value)} /></label></div>{products.length > 1 && <button type="button" className="remove-item" aria-label={`Remover item ${index + 1}`} onClick={() => setProducts((current) => current.filter((_, row) => row !== index))}><Trash2 size={16} /> Remover item</button>}</div>)}
+      {key && <p className="form-note">Chave validada: {key}. Os produtos ainda precisam ser importados ou cadastrados manualmente.</p>}
+      <div className="workflow-footer"><span>Os dados serão salvos localmente neste aparelho.</span><button type="submit" className="primary-button"><Save size={16} /> Criar recebimento</button></div>
+    </form>}
+    </section>
+  </div>
+}
+
+function PolicySettings({ policy, onSave, locked, onBack }: { policy: ReceiptPolicy; onSave: (policy: ReceiptPolicy) => void; locked: boolean; onBack: () => void }) {
+  const [draft, setDraft] = useState(policy)
+  useEffect(() => setDraft(policy), [policy])
+  return <div className="settings-page"><button className="back-link" onClick={onBack}><ArrowLeft size={17} /> Voltar</button><div className="page-heading"><div><div className="eyebrow">CONFIGURAÇÕES <span className="eyebrow-line" /></div><h1>Políticas operacionais</h1><p>Defina como a equipe deve conferir e tratar diferenças entre documentos.</p></div></div>
+    <section className="workflow-card policy-card"><div className="workflow-head"><IconBox><SlidersHorizontal size={21} /></IconBox><div><div className="section-title">Regras desta demonstração</div><p>As preferências são salvas somente neste navegador.</p></div></div>
+      <fieldset disabled={locked} className="policy-options"><legend>Modo de conferência</legend><label className="policy-option"><input type="radio" name="mode" checked={draft.mode === 'blind'} onChange={() => setDraft((current) => ({ ...current, mode: 'blind' }))} /><span><strong>Conferência cega</strong><small>Oculta as quantidades do pedido e da NF até finalizar a contagem.</small></span></label><label className="policy-option"><input type="radio" name="mode" checked={draft.mode === 'open'} onChange={() => setDraft((current) => ({ ...current, mode: 'open' }))} /><span><strong>Conferência aberta</strong><small>Mostra as quantidades esperadas durante a conferência.</small></span></label>
+      <legend>Tratamento de divergências</legend><label className="policy-option"><input type="checkbox" checked={draft.recountRequired} onChange={(event) => setDraft((current) => ({ ...current, recountRequired: event.target.checked }))} /><span><strong>Exigir ao menos uma recontagem</strong><small>Bloqueia decisões até registrar e concluir uma recontagem.</small></span></label><label className="policy-option"><input type="checkbox" checked={draft.approvalRequired} onChange={(event) => setDraft((current) => ({ ...current, approvalRequired: event.target.checked }))} /><span><strong>Exigir aprovação manual para recebimentos sem divergência</strong><small>Quando desativada, itens sem divergência são concluídos ao finalizar. Divergências sempre exigem decisão e nunca são aprovadas automaticamente.</small></span></label><label className="policy-option"><input type="checkbox" checked={draft.allowPartial} onChange={(event) => setDraft((current) => ({ ...current, allowPartial: event.target.checked }))} /><span><strong>Permitir solicitar recebimento parcial</strong><small>Disponibiliza essa decisão quando uma divergência for encontrada.</small></span></label></fieldset>
+      {locked && <div className="document-note"><AlertCircle size={17} /> Uma conferência está em andamento. Finalize-a antes de alterar as políticas.</div>}
+      <div className="workflow-footer"><span>Esta política será aplicada aos próximos recebimentos.</span><button className="primary-button" disabled={locked} onClick={() => onSave(draft)}><Save size={16} /> Salvar políticas</button></div>
+    </section><p className="local-data-note">Os dados e as configurações ficam no armazenamento deste navegador. Eles não são sincronizados entre dispositivos nem enviados para uma empresa.</p>
   </div>
 }
 
@@ -263,15 +474,17 @@ function ProductList({ products }: { products: Product[] }) {
   return <div className="product-list"><div className="product-list-head"><span>PRODUTOS DO DOCUMENTO</span><span>CÓDIGO</span></div>{products.map((product, index) => <div className="product-list-row" key={product.sku}><span className="product-index">{String(index + 1).padStart(2, '0')}</span><div className="min-w-0 flex-1"><strong>{product.name}</strong><span>{product.detail}</span></div><code>{product.sku}</code></div>)}</div>
 }
 
-function CountRow({ product, index, value, onChange }: { product: Product; index: number; value: number | null; onChange: (value: number | null) => void }) {
-  return <div className="count-row"><div className="count-product"><span className="product-index">{String(index + 1).padStart(2, '0')}</span><div><strong>{product.name}</strong><span>{product.detail} · {product.sku}</span><small>EAN {product.barcode}</small></div></div><div className="quantity-control"><button aria-label={`Diminuir ${product.name}`} onClick={() => onChange(Math.max(0, (value ?? 0) - 1))}><Minus size={16} /></button><input type="number" min="0" max="99999" value={value ?? ''} aria-label={`Quantidade recebida de ${product.name}`} placeholder="—" onChange={(event) => { const raw = event.target.value; onChange(raw === '' ? null : Math.min(99999, Math.max(0, Math.trunc(Number(raw) || 0)))) }} /><button aria-label={`Aumentar ${product.name}`} onClick={() => onChange(Math.min(99999, (value ?? 0) + 1))}><Plus size={16} /></button><span>{product.unit}</span></div></div>
+function CountRow({ product, index, value, expected, onChange }: { product: Product; index: number; value: number | null; expected?: string; onChange: (value: number | null) => void }) {
+  return <div className="count-row"><div className="count-product"><span className="product-index">{String(index + 1).padStart(2, '0')}</span><div><strong>{product.name}</strong><span>{product.detail} · {product.sku}</span><small>{product.barcode ? `EAN ${product.barcode}` : 'Sem código de barras'}</small>{expected && <small className="expected-quantity">Pedido / NF: {expected}</small>}</div></div><div className="quantity-control"><button type="button" aria-label={`Diminuir ${product.name}`} onClick={() => onChange(Math.max(0, (value ?? 0) - 1))}><Minus size={16} /></button><input type="number" inputMode="decimal" step="any" min="0" max="99999999" value={value ?? ''} aria-label={`Quantidade recebida de ${product.name}`} placeholder="—" onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); const card = event.currentTarget.closest('.workflow-card'); const inputs = Array.from(card?.querySelectorAll<HTMLInputElement>('.count-list input[type="number"]') ?? []); const next = inputs[inputs.indexOf(event.currentTarget) + 1]; (next ?? card?.querySelector<HTMLButtonElement>('.workflow-footer .primary-button:not(:disabled)'))?.focus() } }} onChange={(event) => { const raw = event.target.value; const next = raw === '' ? null : Number(raw); onChange(next === null ? null : Number.isFinite(next) ? Math.min(99999999, Math.max(0, next)) : null) }} /><button type="button" aria-label={`Aumentar ${product.name}`} onClick={() => onChange(Math.min(99999999, (value ?? 0) + 1))}><Plus size={16} /></button><span>{product.unit}</span></div></div>
 }
 
 function issuesFor(product: Product, counted: number | null): string[] {
   const issues: string[] = []
-  if (product.ordered !== product.invoiced) issues.push('Pedido ≠ NF')
-  if (counted !== null && counted < product.invoiced) issues.push(`Faltam ${product.invoiced - counted}`)
-  if (counted !== null && counted > product.invoiced) issues.push(`Sobram ${counted - product.invoiced}`)
+  if (product.ordered !== null && Math.abs(product.ordered - product.invoiced) > 1e-9) issues.push('Pedido ≠ NF')
+  if (counted === null) return [...issues, 'Contagem incompleta']
+  if (counted === 0 && product.invoiced > 0) issues.push('Item não recebido')
+  else if (counted < product.invoiced - 1e-9) issues.push(`Faltam ${product.invoiced - counted}`)
+  else if (counted > product.invoiced + 1e-9) issues.push(`Sobram ${counted - product.invoiced}`)
   return issues
 }
 
