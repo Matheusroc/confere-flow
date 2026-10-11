@@ -12,8 +12,9 @@ self.addEventListener('activate', (event) => {
     // Cache names include a build timestamp. Keep the current and two previous
     // shells so an already-open tab can still load its hashed JS/CSS after deploy.
     const previousVersions = versions
+      .filter((key) => key !== CACHE_NAME)
       .sort((left, right) => Number(left.slice('confereflow-shell-'.length)) - Number(right.slice('confereflow-shell-'.length)))
-      .slice(0, -3)
+      .slice(0, -2)
     await Promise.all(previousVersions.map((key) => caches.delete(key)))
     await self.clients.claim()
   }))
