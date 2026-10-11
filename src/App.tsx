@@ -66,6 +66,7 @@ function App() {
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' | 'info' } | null>(null)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const toastTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const receiptsRef = useRef(receipts)
 
   useEffect(() => {
     let active = true
@@ -94,6 +95,7 @@ function App() {
     return () => window.clearTimeout(timeout)
   }, [receipts, policy, storageMode])
   useEffect(() => () => { if (toastTimeout.current) clearTimeout(toastTimeout.current) }, [])
+  useEffect(() => { receiptsRef.current = receipts }, [receipts])
 
   const notify = (message: string, tone: 'success' | 'error' | 'info' = 'info') => {
     setToast({ message, tone })
@@ -104,8 +106,11 @@ function App() {
   const selected = receipts.find((receipt) => receipt.id === selectedId) ?? null
   const countInProgress = receipts.some((receipt) => receipt.status === 'counting')
 
-  const updateReceipt = (id: string, change: (receipt: Receipt) => Receipt) => {
-    setReceipts((current) => current.map((receipt) => receipt.id === id ? change(receipt) : receipt))
+  const updateReceipt = (id: string, change: (receipt: Receipt) => Receipt, persistImmediately = false) => {
+    const next = receiptsRef.current.map((receipt) => receipt.id === id ? change(receipt) : receipt)
+    receiptsRef.current = next
+    setReceipts(next)
+    if (persistImmediately) void saveAppData(next, policy).then(setStorageMode)
   }
 
   const openReceipt = (id: string) => {
@@ -122,7 +127,7 @@ function App() {
   }
 
   const beginCount = (receipt: Receipt) => {
-    updateReceipt(receipt.id, (current) => ({ ...current, status: 'counting', events: [...(current.events ?? []), eventFor('count-started', `Conferência ${policy.mode === 'blind' ? 'cega' : 'aberta'} iniciada`)] }))
+    updateReceipt(receipt.id, (current) => ({ ...current, status: 'counting', events: [...(current.events ?? []), eventFor('count-started', `Conferência ${policy.mode === 'blind' ? 'cega' : 'aberta'} iniciada`)] }), true)
     notify(policy.mode === 'blind' ? 'Conferência cega iniciada. As quantidades esperadas estão ocultas.' : 'Conferência aberta iniciada. As quantidades esperadas estão visíveis.')
   }
 
@@ -140,7 +145,7 @@ function App() {
       return
     }
     const nextStatus = receipt.provisional ? 'provisional' : hasDivergence(receipt) ? 'discrepancy' : (policy.approvalRequired ? 'ready' : 'approved')
-    updateReceipt(receipt.id, (current) => ({ ...current, status: nextStatus, events: [...(current.events ?? []), eventFor('count-finished', hasDivergence(receipt) ? 'Conferência finalizada com divergências' : 'Conferência finalizada sem divergências', undefined, current.counts)] }))
+    updateReceipt(receipt.id, (current) => ({ ...current, status: nextStatus, events: [...(current.events ?? []), eventFor('count-finished', hasDivergence(receipt) ? 'Conferência finalizada com divergências' : 'Conferência finalizada sem divergências', undefined, current.counts)] }), true)
     notify(nextStatus === 'provisional' ? 'Contagem salva. O recebimento provisório precisa de conciliação; não foi aprovado.' : nextStatus === 'discrepancy' ? 'Divergências encontradas. Revise o comparativo.' : 'Conferência concluída sem divergências.', nextStatus === 'discrepancy' || nextStatus === 'provisional' ? 'info' : 'success')
   }
 
@@ -151,7 +156,7 @@ function App() {
       recounts: current.recounts + 1,
       events: [...(current.events ?? []), eventFor('recount-started', `Recontagem ${current.recounts + 1} iniciada`, 'Contagens anteriores preservadas no histórico.', current.counts)],
       counts: Object.fromEntries(current.products.map((product) => [product.sku, null])),
-    }))
+    }), true)
     notify(policy.mode === 'blind' ? 'Recontagem iniciada. As quantidades esperadas foram ocultadas novamente.' : 'Recontagem iniciada conforme a política de conferência aberta.')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -161,7 +166,7 @@ function App() {
       notify('A aprovação está bloqueada enquanto houver divergências.', 'error')
       return
     }
-    updateReceipt(receipt.id, (current) => ({ ...current, status: 'approved', events: [...(current.events ?? []), eventFor('approved', 'Recebimento aprovado')] }))
+    updateReceipt(receipt.id, (current) => ({ ...current, status: 'approved', events: [...(current.events ?? []), eventFor('approved', 'Recebimento aprovado')] }), true)
     notify(`${receipt.invoice} aprovada com sucesso.`, 'success')
   }
 
@@ -189,7 +194,7 @@ function App() {
       status: type === 'refused' ? 'refused' : 'awaiting-approval',
       decision: { type, reason, date: new Date().toISOString() },
       events: [...(current.events ?? []), eventFor('decision', `Decisão registrada: ${type === 'refused' ? 'recusar recebimento' : type === 'analysis' ? 'encaminhar para análise' : 'solicitar recebimento parcial'}`, reason)],
-    }))
+    }), true)
     notify('Decisão e motivo registrados no histórico. A divergência segue sem aprovação.', 'success')
   }
 

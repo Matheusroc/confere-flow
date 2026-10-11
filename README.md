@@ -72,9 +72,12 @@ O armazenamento do navegador não é backup, não tem criptografia implementada 
 
 ```bash
 npm test
+npm run test:e2e
 npm run build
 GITHUB_PAGES=true npm run build
 ```
+
+Os testes E2E usam Playwright e executam o build de produção com a base do GitHub Pages. Em uma máquina nova, instale o Chromium do Playwright uma vez com `npx playwright install chromium`.
 
 Os testes automatizados cobrem chave válida/inválida e seu checksum, modelo 55, quantidade zero, decimais, divergências e listas de 1, 2, 10, 50, 70 e 100 itens. Foi validado em Chromium móvel (320 × 740 e 390 × 844) e desktop (1440 × 900): navegação, conferência cega, busca/filtro, retomada após reload, persistência IndexedDB e reabertura offline com o Service Worker preparado. A câmera requer HTTPS e suporte a `BarcodeDetector`; não havia hardware de câmera neste teste, então use uma chave digitada ou leitor conectado como teclado.
 
