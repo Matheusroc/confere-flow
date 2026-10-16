@@ -14,7 +14,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'npm run build:cloudflare && node tests/support/serve-cloudflare.mjs',
+    command: 'npm run build:cloudflare && npm run worker:dev',
     url: 'http://127.0.0.1:5173/app/confereflow/',
     reuseExistingServer: false,
     timeout: 120_000,
