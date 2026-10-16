@@ -21,7 +21,7 @@ export default defineConfig(({ mode }) => {
   const appBase = cloudflare ? '/app/confereflow/' : base
   return {
     base: appBase,
-    build: cloudflare ? { outDir: 'dist-cloudflare/app/confereflow' } : undefined,
+    build: cloudflare ? { outDir: 'dist/app/confereflow' } : undefined,
     plugins: [react(), tailwindcss(), offlineWorker(appBase)],
   }
 })

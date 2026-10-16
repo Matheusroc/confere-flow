@@ -6,9 +6,9 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173 --strictPort",
     "build": "node scripts/build.mjs",
-    "build:github": "tsc -b && vite build",
+    "build:github": "node scripts/clean-output.mjs && tsc -b && vite build",
     "build:local": "tsc -b && vite build",
-    "build:cloudflare": "tsc -b && vite build --mode cloudflare && node scripts/prepare-cloudflare-output.mjs",
+    "build:cloudflare": "node scripts/clean-output.mjs && tsc -b && vite build --mode cloudflare && node scripts/prepare-cloudflare-output.mjs",
     "worker:dev": "wrangler dev --local --ip 127.0.0.1 --port 5173",
     "preview": "vite preview --host 0.0.0.0 --port 5173 --strictPort",
     "typecheck": "tsc -b",
@@ -32,6 +32,6 @@
     "tailwindcss": "^4.1.0",
     "typescript": "^5.7.0",
     "vite": "^6.0.0",
-    "wrangler": "^4.151.1"
+    "wrangler": "4.151.1"
   }
 }
