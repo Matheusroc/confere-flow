@@ -6,10 +6,13 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173 --strictPort",
     "build": "tsc -b && vite build",
+    "build:cloudflare": "tsc -b && vite build --mode cloudflare && node scripts/prepare-cloudflare-output.mjs",
     "preview": "vite preview --host 0.0.0.0 --port 5173 --strictPort",
     "typecheck": "tsc -b",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
-    "test:e2e": "playwright test"
+    "test:cloudflare-output": "node --test tests/build/*.test.mjs",
+    "test:e2e": "playwright test",
+    "test:e2e:cloudflare": "playwright test --config playwright.cloudflare.config.ts"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
@@ -28,3 +31,4 @@
     "vite": "^6.0.0"
   }
 }
+

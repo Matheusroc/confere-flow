@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { readFileSync } from 'node:fs'
 
 const base = process.env.GITHUB_PAGES === 'true' ? '/confere-flow/' : '/'
-const offlineWorker = {
+const offlineWorker = (base: string) => ({
   name: 'confereflow-offline-worker',
   apply: 'build' as const,
   generateBundle(_: unknown, bundle: Record<string, { type: string }>) {
@@ -14,9 +14,15 @@ const offlineWorker = {
     const source = template.replace('__BUILD_ID__', String(Date.now())).replace('__PRECACHE_URLS__', JSON.stringify(urls))
     this.emitFile({ type: 'asset', fileName: 'service-worker.js', source })
   },
-}
-
-export default defineConfig({
-  base,
-  plugins: [react(), tailwindcss(), offlineWorker],
 })
+
+export default defineConfig(({ mode }) => {
+  const cloudflare = mode === 'cloudflare'
+  const appBase = cloudflare ? '/app/confereflow/' : base
+  return {
+    base: appBase,
+    build: cloudflare ? { outDir: 'dist-cloudflare/app/confereflow' } : undefined,
+    plugins: [react(), tailwindcss(), offlineWorker(appBase)],
+  }
+})
+

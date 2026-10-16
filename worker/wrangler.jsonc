@@ -1,0 +1,9 @@
+{
+  "name": "confereflow-path-router",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-16",
+  "workers_dev": true,
+  "vars": {
+    "APP_ORIGIN": "https://confereflow-focoemgestao.pages.dev"
+  }
+}

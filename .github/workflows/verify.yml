@@ -37,3 +37,13 @@ jobs:
         run: npm run build
         env:
           GITHUB_PAGES: 'true'
+
+      - name: Build for Cloudflare Pages
+        run: npm run build:cloudflare
+
+      - name: Validate Cloudflare output
+        run: npm run test:cloudflare-output
+
+      - name: Test Cloudflare path, offline and persistence in Chromium
+        run: npm run test:e2e:cloudflare
+
