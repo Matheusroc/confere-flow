@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173 --strictPort",
-    "build": "tsc -b && vite build",
+    "build": "node scripts/build.mjs",
+    "build:github": "tsc -b && vite build",
+    "build:local": "tsc -b && vite build",
     "build:cloudflare": "tsc -b && vite build --mode cloudflare && node scripts/prepare-cloudflare-output.mjs",
     "worker:dev": "wrangler dev --local --ip 127.0.0.1 --port 5173",
     "preview": "vite preview --host 0.0.0.0 --port 5173 --strictPort",

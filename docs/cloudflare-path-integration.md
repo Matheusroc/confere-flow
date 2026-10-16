@@ -13,11 +13,11 @@ O único Worker do aplicativo usa `wrangler.jsonc` na raiz, nome `confereflow-fo
 | Destino | Build | Saída | Base |
 | --- | --- | --- | --- |
 | GitHub Pages | `GITHUB_PAGES=true npm run build` | `dist` | `/confere-flow/` |
-| Worker atual | `npm run build:cloudflare` | `dist-cloudflare` | `/app/confereflow/` |
+| Worker atual | `npm run build` | `dist-cloudflare` | `/app/confereflow/` |
 
-No painel do projeto Workers existente, alterar **somente após revisar o PR e autorizar o deploy**: build command para `npm run build:cloudflare`; deploy command permanece `npx wrangler deploy`; root directory permanece na raiz do repositório; branch de produção conforme a configuração atual. O Wrangler lerá `wrangler.jsonc` e publicará assets da saída correta. Não criar projeto Pages adicional. O nome em `wrangler.jsonc` deve corresponder exatamente ao Worker existente; não adicionar `routes` ou `custom_domain` neste estágio.
+O comando existente no painel, `npm run build`, passa a selecionar o build Cloudflare e criar `dist-cloudflare`. Com `GITHUB_PAGES=true`, o mesmo comando mantém o build atual em `/confere-flow/`. O deploy command existente `npx wrangler deploy` lê `wrangler.jsonc` e publica a saída correta. Não é preciso criar Pages nem modificar as configurações do Worker para a prévia. Confirme no painel que o root directory é a raiz do repositório, a branch de produção é `main` e a Preview command é `npx wrangler preview`. Não adicionar `routes` ou `custom_domain` neste estágio. Para build local na raiz, usar `npm run build:local`.
 
-Após o deploy da revisão no workers.dev, verificar `/app/confereflow/` e o HTML gerado (todos os assets sob `/app/confereflow/`); `manifest.webmanifest`, `service-worker.js`, assets, recarga e offline; 404 verdadeiro para `/`, `/assets/*` e arquivo ausente; Service Worker com escopo `/app/confereflow/`. Usuários que já abriram o deploy errado podem ter o Service Worker antigo com escopo `/` nesse host workers.dev: conferir em DevTools → Application → Service Workers e removê-lo nesse host de demonstração se impedir a validação. O domínio institucional não recebeu esse SW antigo.
+Antes de qualquer merge, validar a URL de **Preview** que a integração GitHub deve publicar no PR. Confirmar `/app/confereflow/` e o HTML gerado (todos os assets sob `/app/confereflow/`); `manifest.webmanifest`, `service-worker.js`, assets, recarga e offline; 404 verdadeiro para `/`, `/assets/*` e arquivo ausente; Service Worker com escopo `/app/confereflow/`. O domínio de Preview tem armazenamento separado do workers.dev atual. Após aprovação e merge, repetir a validação no workers.dev. Usuários que já abriram o deploy errado podem ter o Service Worker antigo com escopo `/` nesse host: conferir em DevTools → Application → Service Workers e removê-lo nesse host de demonstração se impedir a validação. O domínio institucional não recebeu esse SW antigo.
 
 ## Rota futura e reversão
 
@@ -25,4 +25,4 @@ Depois da validação isolada, o **mesmo Worker** pode receber uma Route exata `
 
 IndexedDB/localStorage ficam vinculados à origem: os dados do GitHub Pages e do workers.dev não migram automaticamente ao domínio. O Service Worker do app tem escopo de caminho, mas a origem de segurança continua compartilhada; qualquer lançamento com dados reais exige outro desenho de isolamento e autenticação.
 
-Comandos de revisão: `npm test`, `GITHUB_PAGES=true npm run build`, `npm run test:e2e`, `npm run build:cloudflare`, `npm run test:cloudflare-output`, `npm run test:e2e:cloudflare` (este último sobe o Wrangler local para testar o comportamento real de assets).
+Comandos de revisão: `npm test`, `GITHUB_PAGES=true npm run build`, `npm run test:e2e`, `npm run build` (Cloudflare), `npm run test:cloudflare-output`, `npm run test:e2e:cloudflare` (este último sobe o Wrangler local para testar o comportamento real de assets).

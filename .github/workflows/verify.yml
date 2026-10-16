@@ -38,8 +38,8 @@ jobs:
         env:
           GITHUB_PAGES: 'true'
 
-      - name: Build for Cloudflare Worker
-        run: npm run build:cloudflare
+      - name: Build with existing Workers command
+        run: npm run build
 
       - name: Validate Cloudflare output
         run: npm run test:cloudflare-output
