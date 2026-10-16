@@ -38,11 +38,14 @@ jobs:
         env:
           GITHUB_PAGES: 'true'
 
-      - name: Build for Cloudflare Pages
+      - name: Build for Cloudflare Worker
         run: npm run build:cloudflare
 
       - name: Validate Cloudflare output
         run: npm run test:cloudflare-output
+
+      - name: Validate Worker deploy package without publishing
+        run: npx wrangler deploy --dry-run --outdir /tmp/confereflow-worker-dryrun
 
       - name: Test Cloudflare path, offline and persistence in Chromium
         run: npm run test:e2e:cloudflare
