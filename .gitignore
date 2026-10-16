@@ -1,6 +1,5 @@
 node_modules/
 dist/
-dist-cloudflare/
 *.tsbuildinfo
 .DS_Store
 *.local

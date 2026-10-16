@@ -1,28 +1,30 @@
-# ConfereFlow sob `/app/confereflow/` — fase de revisão
+# ConfereFlow em `/app/confereflow/` — Worker existente
 
-Esta integração é **exclusivamente demonstrativa**, com dados fictícios armazenados no navegador. O aplicativo compartilha a origem de segurança de `focoemgestao.online` quando a rota for ativada. Não usar dados reais de clientes nem tratar esta estrutura como hospedagem SaaS com isolamento de usuários.
+Esta integração é **exclusivamente demonstrativa**, com dados fictícios no navegador. Se futuramente anexado a `focoemgestao.online`, o app compartilhará sua origem de segurança com a landing. Não usar dados reais de clientes ou tratar essa configuração como SaaS multiempresa.
 
-## Builds independentes
+## Diagnóstico do primeiro deploy
 
-| Destino | Comando | Saída | Base do Vite |
+O projeto Workers já criado em `confereflow-focoemgestao.matheusdarocha21.workers.dev` foi publicado com `npm run build`, que usa a base padrão `/`. No HTML servido em `/app/confereflow/`, o manifesto apontava para `/manifest.webmanifest` e JS/CSS para `/assets/*`. O Service Worker era `/service-worker.js`, com escopo de raiz. `/app/confereflow/assets/missing.js`, `/` e outras rotas recebiam `200 text/html` por fallback SPA. Isso mascara URLs erradas e inviabiliza o isolamento na futura origem institucional.
+
+## Configuração revisada
+
+O log de build de 21:36:16 mostra um checkout anterior à branch de integração: o script ainda era `tsc -b && vite build`, havia somente 91 pacotes e `npx` baixou Wrangler sob demanda. Sem `wrangler.jsonc` nesse checkout, o Wrangler iniciou a configuração automática do Vite, alterou `vite.config.ts` e lançou uma segunda compilação que falhou. A branch do PR contém `wrangler.jsonc` na raiz e Wrangler fixado no lockfile. O build do PR deve ser conferido pelo SHA exibido no log, pois o log anterior não comprova o comportamento da prévia atual.
+
+O único Worker do aplicativo usa `wrangler.jsonc` na raiz, nome `confereflow-focoemgestao`, assets estáticos de `dist` e `not_found_handling: 404-page`. O build `npm run build:cloudflare` cria a árvore `/app/confereflow/` dentro da saída, com base Vite correspondente. O arquivo `_headers` define revalidação para HTML, manifesto e Service Worker e cache longo para JS/CSS com hash. Não há proxy nem transmissão de Cookie/Authorization a uma origem remota. O antigo roteador para Pages foi removido.
+
+| Destino | Build | Saída | Base |
 | --- | --- | --- | --- |
-| GitHub Pages atual | `GITHUB_PAGES=true npm run build` | `dist` | `/confere-flow/` |
-| Cloudflare Pages separado | `npm run build:cloudflare` | `dist-cloudflare` | `/app/confereflow/` |
+| GitHub Pages | `GITHUB_PAGES=true npm run build` | `dist` | `/confere-flow/` |
+| Worker atual | `npm run build` | `dist` | `/app/confereflow/` |
 
-O segundo build mantém a árvore `/app/confereflow/` dentro da saída do Pages. O manifesto usa URLs relativas e o Service Worker é registrado com o escopo dessa rota. O arquivo `404.html` na raiz da saída evita a resposta SPA implícita para arquivos ausentes; `_headers` requer revalidação para HTML e Service Worker e cache longo apenas para assets com hash. O Worker aplica a mesma política na rota pública, remove `Set-Cookie` e envia à origem apenas `Accept` e cabeçalhos de validação/faixa. Nunca encaminha `Cookie` ou `Authorization` do site institucional.
+O comando existente no painel, `npm run build`, passa a selecionar o build Cloudflare e criar `dist`. Com `GITHUB_PAGES=true`, o mesmo comando mantém o build atual em `/confere-flow/`. O deploy command existente `npx wrangler deploy` lê `wrangler.jsonc` e publica a saída correta. Não é preciso criar Pages nem modificar as configurações do Worker para a prévia. Confirme no painel que o root directory é a raiz do repositório, a branch de produção é `main` e a Preview command é `npx wrangler preview`. Não adicionar `routes` ou `custom_domain` neste estágio. Para build local na raiz, usar `npm run build:local`.
 
-O roteador em `worker/` contém uma origem Pages fixa em `wrangler.jsonc`. Sua configuração não contém `routes`; publicar o Worker em `workers.dev` não vincula o domínio oficial. O alvo é o mesmo caminho `/app/confereflow/`, sem reescrita. O Worker devolve o status da origem, inclusive 404, e bloqueia redirecionamentos externos. Para o futuro vínculo, restringir o padrão da rota a `focoemgestao.online/app/confereflow/*`; o caminho sem barra final exigirá regra exata adicional ou link canônico com barra.
+Antes de qualquer merge, validar a URL de **Preview** que a integração GitHub deve publicar no PR. Confirmar `/app/confereflow/` e o HTML gerado (todos os assets sob `/app/confereflow/`); `manifest.webmanifest`, `service-worker.js`, assets, recarga e offline; 404 verdadeiro para `/`, `/assets/*` e arquivo ausente; Service Worker com escopo `/app/confereflow/`. O domínio de Preview tem armazenamento separado do workers.dev atual. Após aprovação e merge, repetir a validação no workers.dev. Usuários que já abriram o deploy errado podem ter o Service Worker antigo com escopo `/` nesse host: conferir em DevTools → Application → Service Workers e removê-lo nesse host de demonstração se impedir a validação. O domínio institucional não recebeu esse SW antigo.
 
-## Prévia isolada no painel, após revisar o PR
+## Rota futura e reversão
 
-1. Cloudflare **Workers & Pages → Create → Pages → Connect to Git**. Autorize o repositório privado `Matheusroc/confere-flow`. Crie um projeto novo chamado `confereflow-focoemgestao` (se o nome já estiver ocupado, altere `APP_ORIGIN` no código e refaça a revisão antes de testar).
-2. Selecione a branch de revisão `feature/cloudflare-path-integration` como branch de produção **somente deste novo projeto Pages**. Configure root directory vazio/raiz do repositório, framework preset `None`, comando `npm run build:cloudflare`, output `dist-cloudflare`, Node.js 22. Não use o projeto Pages do site institucional nem o domínio personalizado.
-3. Aguarde o deploy. Valide `https://confereflow-focoemgestao.pages.dev/app/confereflow/`, `.../manifest.webmanifest`, `.../service-worker.js` e o 404 de `.../assets/inexistente.js`. A página raiz do novo projeto deve ser 404.
-4. Para testar também o roteador, publique manualmente o Worker de `worker/wrangler.jsonc` em seu subdomínio `workers.dev` (por exemplo, `npx wrangler deploy --config worker/wrangler.jsonc` após autenticação na conta). Confirme que `APP_ORIGIN` aponta para o projeto criado. Teste `https://confereflow-path-router.<seu-subdomínio>.workers.dev/app/confereflow/` e que `/` devolve 404. **Não adicione uma Route, Custom Domain ou DNS record ao Worker nesta fase.**
-5. Execute os fluxos de conferência com dados fictícios na URL isolada, recarregue, teste offline após a primeira carga e verifique a persistência no mesmo navegador. Confirme que a aplicação GitHub Pages continua em `/confere-flow/`.
+Depois da validação isolada, o **mesmo Worker** pode receber uma Route exata `focoemgestao.online/app/confereflow/*` na zona Cloudflare, sem DNS novo nem proxy adicional. Usar links com barra final para a entrada `/app/confereflow/`. A landing conserva suas próprias rotas fora desse prefixo. **Esta Route não deve ser criada nesta fase.** Se ativada no futuro, revertê-la desabilitando ou removendo apenas a Route; o Worker no workers.dev e a landing continuam independentes.
 
-## Atualização e reversão
+IndexedDB/localStorage ficam vinculados à origem: os dados do GitHub Pages e do workers.dev não migram automaticamente ao domínio. O Service Worker do app tem escopo de caminho, mas a origem de segurança continua compartilhada; qualquer lançamento com dados reais exige outro desenho de isolamento e autenticação.
 
-O Pages independente acompanha a branch selecionada e terá prévias de outras branches. O Worker é publicado separadamente; como a origem tem URL estável, alterações do app no Pages não exigem republicação do Worker. Antes de qualquer rota no domínio, revisar os resultados de navegador e a configuração da conta. A reversão futura consiste em remover/desabilitar apenas a Route do Worker; a landing e o projeto Pages do app permanecem independentes. A mudança de origem cria um IndexedDB/localStorage novos: dados do GitHub Pages não migram automaticamente.
-
-Validação local/CI: `npm test`, `GITHUB_PAGES=true npm run build`, `npm run test:e2e`, `npm run build:cloudflare`, `npm run test:cloudflare-output`, `npm run test:e2e:cloudflare`.
+Comandos de revisão: `npm test`, `GITHUB_PAGES=true npm run build`, `npm run test:e2e`, `npm run build` (Cloudflare), `npm run test:cloudflare-output`, `npm run test:e2e:cloudflare` (este último sobe o Wrangler local para testar o comportamento real de assets).
