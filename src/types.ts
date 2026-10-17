@@ -35,6 +35,7 @@ export type Product = {
 
 export type Receipt = {
   id: string
+  localRevision?: number
   invoice: string
   supplier: string
   supplierInitials: string
@@ -73,3 +74,4 @@ export function getReceiptPolicy(): ReceiptPolicy {
 export function hasDivergence(receipt: Receipt): boolean {
   return receipt.products.some((product) => getDifference(product, receipt.counts[product.sku] ?? null) !== 'ok')
 }
+
