@@ -121,6 +121,9 @@ button:disabled { cursor: not-allowed; }
 .local-save-pill { display: inline-flex; align-items: center; gap: 7px; color: #647587; background: #f3f6f8; border: 1px solid #e7edf1; border-radius: 999px; padding: 7px 10px; font-size: 10px; font-weight: 700; white-space: nowrap; }
 .local-save-pill>span { width: 7px; height: 7px; border-radius: 50%; background: #18a883; }
 .local-save-loading>span { background: #d2a24a; }
+.local-save-saving>span { background: #d2a24a; }
+.local-save-error { color: #b34f59; background: #fff2f2; border-color: #f3d8da; }
+.local-save-error>span { background: #d8515d; }
 .local-save-fallback>span { background: #d2a24a; }
 .local-save-failed { color: #b34f59; background: #fff2f2; border-color: #f3d8da; }
 .local-save-failed>span { background: #d8515d; }
@@ -150,3 +153,4 @@ button:disabled { cursor: not-allowed; }
   .local-save-pill { max-width: 76px; font-size: 8px; padding: 6px; }
   .demo-pill,.topbar-avatar { display: none; }
 }
+

@@ -8,7 +8,7 @@ import {
   SlidersHorizontal, Sparkles, X, Settings, Camera, Upload, History, Trash2, Save,
 } from 'lucide-react'
 import { initialReceipts } from './data'
-import { findReceiptByAccessKey, initializeLocalData, resetLocalData, saveAppData } from './storage'
+import { findReceiptByAccessKey, initializeLocalData, requestPersistentStorage, resetLocalData, savePolicy, saveReceipt, stampReceipt, storageTabId } from './storage'
 import type { Product, Receipt, ReceiptPolicy, ReceiptStatus, ReceiptEvent } from './types'
 import { getReceiptPolicy, hasDivergence } from './types'
 import { NfeParseError, parseNfeXml, receiptFromNfe, validateAccessKey } from './nfe'
@@ -57,7 +57,8 @@ function IconBox({ children, tone = 'teal' }: { children: ReactNode; tone?: stri
 function App() {
   const [receipts, setReceipts] = useState<Receipt[]>(initialReceipts)
   const [policy, setPolicy] = useState<ReceiptPolicy>(getReceiptPolicy())
-  const [storageMode, setStorageMode] = useState<'loading' | 'indexeddb' | 'fallback' | 'failed'>('loading')
+  const [storageMode, setStorageMode] = useState<'loading' | 'indexeddb' | 'failed'>('loading')
+  const [saveStatus, setSaveStatus] = useState<'loading' | 'saving' | 'saved' | 'error'>('loading')
   const [storageUsage, setStorageUsage] = useState<{ usage?: number; quota?: number }>({})
   const [page, setPage] = useState<Page>('dashboard')
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -67,15 +68,22 @@ function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const toastTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
   const receiptsRef = useRef(receipts)
+  const pendingWrites = useRef(0)
+  const remoteUpdatePending = useRef(false)
+  const hasSaveError = useRef(false)
 
   useEffect(() => {
     let active = true
     void initializeLocalData().then((local) => {
       if (!active) return
       setReceipts(local.receipts)
+      receiptsRef.current = local.receipts
       setPolicy(local.policy)
       setStorageMode(local.storageMode)
+      setSaveStatus(local.storageMode === 'failed' ? 'error' : 'saved')
       setStorageUsage({ usage: local.storageUsage, quota: local.storageQuota })
+      if (local.storageMode === 'failed') notify('Não foi possível ler ou gravar os dados locais. Nenhum dado foi redefinido. Verifique o armazenamento do navegador.', 'error')
+      else void requestPersistentStorage()
       if (local.incompatibleRecords) {
         notify(`${local.incompatibleRecords} registro(s) local(is) não puderam ser aberto(s) por esta versão e foram preservados neste dispositivo. Não redefina os dados se precisar recuperá-los.`, 'error')
       } else if (local.legacyBackupAvailable) {
@@ -85,15 +93,20 @@ function App() {
     return () => { active = false }
   }, [])
   useEffect(() => {
-    if (storageMode === 'loading') return
-    const timeout = window.setTimeout(() => {
-      void saveAppData(receipts, policy).then((result) => {
-        setStorageMode(result)
-        if (result === 'failed') notify('Falha ao salvar neste dispositivo. Seus últimos dados podem não estar preservados.', 'error')
+    if (typeof BroadcastChannel === 'undefined') return
+    const channel = new BroadcastChannel('confereflow-storage')
+    channel.onmessage = (event) => {
+      if (event.data === storageTabId) return
+      if (pendingWrites.current) { remoteUpdatePending.current = true; return }
+      void initializeLocalData().then((local) => {
+        if (local.storageMode !== 'indexeddb' || pendingWrites.current) return
+        receiptsRef.current = local.receipts
+        setReceipts(local.receipts)
+        setPolicy(local.policy)
       })
-    }, 120)
-    return () => window.clearTimeout(timeout)
-  }, [receipts, policy, storageMode])
+    }
+    return () => channel.close()
+  }, [])
   useEffect(() => () => { if (toastTimeout.current) clearTimeout(toastTimeout.current) }, [])
   useEffect(() => { receiptsRef.current = receipts }, [receipts])
 
@@ -103,14 +116,51 @@ function App() {
     toastTimeout.current = setTimeout(() => setToast(null), 4200)
   }
 
+  const trackSave = (promise: Promise<'indexeddb' | 'failed' | 'conflict'>) => {
+    pendingWrites.current++
+    setSaveStatus('saving')
+    void promise.then((result) => {
+      pendingWrites.current--
+      if (result === 'conflict') {
+        hasSaveError.current = true
+        setSaveStatus('error')
+        notify('Outra aba alterou este recebimento. A alteração desta aba foi preservada como cópia local, sem substituir a versão salva.', 'error')
+        void initializeLocalData().then((local) => {
+          if (local.storageMode !== 'indexeddb') return
+          receiptsRef.current = local.receipts
+          setReceipts(local.receipts)
+        })
+      } else if (result === 'failed') {
+        hasSaveError.current = true
+        setSaveStatus('error')
+        notify('Não foi possível salvar. Evite fechar esta aba até corrigir o armazenamento.', 'error')
+      } else if (!pendingWrites.current && !hasSaveError.current) setSaveStatus('saved')
+      if (!pendingWrites.current && remoteUpdatePending.current) {
+        remoteUpdatePending.current = false
+        void initializeLocalData().then((local) => {
+          if (local.storageMode !== 'indexeddb') return
+          receiptsRef.current = local.receipts
+          setReceipts(local.receipts)
+          setPolicy(local.policy)
+        })
+      }
+    })
+  }
+
   const selected = receipts.find((receipt) => receipt.id === selectedId) ?? null
   const countInProgress = receipts.some((receipt) => receipt.status === 'counting')
 
-  const updateReceipt = (id: string, change: (receipt: Receipt) => Receipt, persistImmediately = false) => {
-    const next = receiptsRef.current.map((receipt) => receipt.id === id ? change(receipt) : receipt)
+  const updateReceipt = (id: string, change: (receipt: Receipt) => Receipt) => {
+    let expectedRevision = 0
+    const next = receiptsRef.current.map((receipt) => {
+      if (receipt.id !== id) return receipt
+      expectedRevision = receipt.localRevision ?? 0
+      return stampReceipt(change(receipt))
+    })
     receiptsRef.current = next
     setReceipts(next)
-    if (persistImmediately) void saveAppData(next, policy).then(setStorageMode)
+    const changed = next.find((receipt) => receipt.id === id)
+    if (changed) trackSave(saveReceipt(changed, expectedRevision))
   }
 
   const openReceipt = (id: string) => {
@@ -127,7 +177,7 @@ function App() {
   }
 
   const beginCount = (receipt: Receipt) => {
-    updateReceipt(receipt.id, (current) => ({ ...current, status: 'counting', events: [...(current.events ?? []), eventFor('count-started', `Conferência ${policy.mode === 'blind' ? 'cega' : 'aberta'} iniciada`)] }), true)
+    updateReceipt(receipt.id, (current) => ({ ...current, status: 'counting', events: [...(current.events ?? []), eventFor('count-started', `Conferência ${policy.mode === 'blind' ? 'cega' : 'aberta'} iniciada`)] }))
     notify(policy.mode === 'blind' ? 'Conferência cega iniciada. As quantidades esperadas estão ocultas.' : 'Conferência aberta iniciada. As quantidades esperadas estão visíveis.')
   }
 
@@ -145,7 +195,7 @@ function App() {
       return
     }
     const nextStatus = receipt.provisional ? 'provisional' : hasDivergence(receipt) ? 'discrepancy' : (policy.approvalRequired ? 'ready' : 'approved')
-    updateReceipt(receipt.id, (current) => ({ ...current, status: nextStatus, events: [...(current.events ?? []), eventFor('count-finished', hasDivergence(receipt) ? 'Conferência finalizada com divergências' : 'Conferência finalizada sem divergências', undefined, current.counts)] }), true)
+    updateReceipt(receipt.id, (current) => ({ ...current, status: nextStatus, events: [...(current.events ?? []), eventFor('count-finished', hasDivergence(receipt) ? 'Conferência finalizada com divergências' : 'Conferência finalizada sem divergências', undefined, current.counts)] }))
     notify(nextStatus === 'provisional' ? 'Contagem salva. O recebimento provisório precisa de conciliação; não foi aprovado.' : nextStatus === 'discrepancy' ? 'Divergências encontradas. Revise o comparativo.' : 'Conferência concluída sem divergências.', nextStatus === 'discrepancy' || nextStatus === 'provisional' ? 'info' : 'success')
   }
 
@@ -156,7 +206,7 @@ function App() {
       recounts: current.recounts + 1,
       events: [...(current.events ?? []), eventFor('recount-started', `Recontagem ${current.recounts + 1} iniciada`, 'Contagens anteriores preservadas no histórico.', current.counts)],
       counts: Object.fromEntries(current.products.map((product) => [product.sku, null])),
-    }), true)
+    }))
     notify(policy.mode === 'blind' ? 'Recontagem iniciada. As quantidades esperadas foram ocultadas novamente.' : 'Recontagem iniciada conforme a política de conferência aberta.')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -166,23 +216,32 @@ function App() {
       notify('A aprovação está bloqueada enquanto houver divergências.', 'error')
       return
     }
-    updateReceipt(receipt.id, (current) => ({ ...current, status: 'approved', events: [...(current.events ?? []), eventFor('approved', 'Recebimento aprovado')] }), true)
+    updateReceipt(receipt.id, (current) => ({ ...current, status: 'approved', events: [...(current.events ?? []), eventFor('approved', 'Recebimento aprovado')] }))
     notify(`${receipt.invoice} aprovada com sucesso.`, 'success')
   }
 
   const resetDemo = () => {
     if (!window.confirm('Restaurar todos os recebimentos fictícios? As conferências desta demonstração serão apagadas.')) return
-    void resetLocalData().then(setReceipts)
-    setPolicy(getReceiptPolicy())
+    setSaveStatus('saving')
+    void resetLocalData().then((restored) => {
+      receiptsRef.current = restored
+      setReceipts(restored)
+      setPolicy(getReceiptPolicy())
+      hasSaveError.current = false
+      setSaveStatus('saved')
+      notify('Dados da demonstração restaurados.', 'success')
+    }).catch(() => { setSaveStatus('error'); notify('Não foi possível restaurar os dados locais. Nada foi apagado.', 'error') })
     setSelectedId(null)
     setPage('dashboard')
     setQuery('')
     setFilter('all')
-    notify('Dados da demonstração restaurados.', 'success')
   }
 
   const createReceipt = (receipt: Receipt) => {
-    setReceipts((current) => [receipt, ...current])
+    const stamped = stampReceipt(receipt)
+    receiptsRef.current = [stamped, ...receiptsRef.current]
+    setReceipts(receiptsRef.current)
+    trackSave(saveReceipt(stamped, 0))
     setSelectedId(receipt.id)
     setPage('detail')
     notify('Recebimento criado. Você já pode iniciar a conferência.', 'success')
@@ -194,7 +253,7 @@ function App() {
       status: type === 'refused' ? 'refused' : 'awaiting-approval',
       decision: { type, reason, date: new Date().toISOString() },
       events: [...(current.events ?? []), eventFor('decision', `Decisão registrada: ${type === 'refused' ? 'recusar recebimento' : type === 'analysis' ? 'encaminhar para análise' : 'solicitar recebimento parcial'}`, reason)],
-    }), true)
+    }))
     notify('Decisão e motivo registrados no histórico. A divergência segue sem aprovação.', 'success')
   }
 
@@ -222,16 +281,18 @@ function App() {
       <div className="main-column">
         <header className="topbar">
           <div className="flex items-center gap-3"><button className="mobile-menu-button" aria-label="Abrir menu" onClick={() => setMobileMenuOpen(true)}><Menu size={22} /></button><span className="topbar-path">Workspace</span><ChevronRight size={15} className="text-slate-300" /><span className="topbar-current">{page === 'dashboard' ? 'Visão geral' : page === 'receipts' ? 'Recebimentos' : page === 'new' ? 'Novo recebimento' : page === 'settings' ? 'Políticas' : selected?.invoice ?? 'Recebimento'}</span></div>
-          <div className="topbar-actions"><span className={`local-save-pill local-save-${storageMode}`} title={storageUsage.usage === undefined ? 'Sem conexão com servidor; os dados são locais.' : `Uso local aproximado: ${formatBytes(storageUsage.usage)}${storageUsage.quota ? ` de ${formatBytes(storageUsage.quota)}` : ''}`}><span />{storageMode === 'loading' ? 'Carregando dados' : storageMode === 'failed' ? 'Falha ao salvar' : storageMode === 'fallback' ? 'Salvo no navegador' : 'Salvo neste dispositivo'}</span><span className="demo-pill"><span className="demo-pulse" /> Demonstração</span><span className="topbar-divider" /><button className="topbar-icon" title="Sem servidor nesta versão. Os dados não sincronizam entre dispositivos." onClick={() => notify('Conferências e notas ficam somente neste dispositivo. Não há servidor nem sincronização nesta versão.') }><CircleHelp size={19} /></button><button className="topbar-icon" title="Nenhuma nova notificação" onClick={() => notify('Você está em dia. Nenhuma nova notificação.')}><Bell size={19} /></button><span className="topbar-avatar">CF</span></div>
+          <div className="topbar-actions"><span role="status" aria-live="polite" className={`local-save-pill local-save-${saveStatus}`} title={storageUsage.usage === undefined ? 'Sem conexão com servidor; os dados são locais.' : `Uso local aproximado: ${formatBytes(storageUsage.usage)}${storageUsage.quota ? ` de ${formatBytes(storageUsage.quota)}` : ''}`}><span />{saveStatus === 'loading' ? 'Carregando dados' : saveStatus === 'saving' ? 'Salvando...' : saveStatus === 'error' ? 'Erro ao salvar' : 'Salvo neste dispositivo'}</span><span className="demo-pill"><span className="demo-pulse" /> Demonstração</span><span className="topbar-divider" /><button className="topbar-icon" title="Sem servidor nesta versão. Os dados não sincronizam entre dispositivos." onClick={() => notify('Conferências e notas ficam somente neste dispositivo. Não há servidor nem sincronização nesta versão.') }><CircleHelp size={19} /></button><button className="topbar-icon" title="Nenhuma nova notificação" onClick={() => notify('Você está em dia. Nenhuma nova notificação.')}><Bell size={19} /></button><span className="topbar-avatar">CF</span></div>
         </header>
 
         <main className="content-area">
+          {storageMode === 'loading' ? <div className="empty-state" role="status">Carregando dados salvos neste dispositivo...</div> : storageMode === 'failed' ? <div className="empty-state" role="alert"><h1>Armazenamento indisponível</h1><p>Os dados existentes não foram substituídos. Verifique as permissões do navegador e recarregue a página.</p></div> : <>
           {page === 'dashboard' && <Dashboard receipts={receipts} onOpen={openReceipt} onNavigate={navigate} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} />}
           {page === 'receipts' && <ReceiptsPage receipts={receipts} onOpen={openReceipt} onNew={() => navigate('new')} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} />}
           {page === 'new' && <NewReceipt onCancel={() => navigate('receipts')} onCreate={createReceipt} onOpenExisting={openReceipt} allowProvisional={policy.allowProvisional} notify={notify} />}
-          {page === 'settings' && <PolicySettings policy={policy} onSave={(value) => { setPolicy(value); notify('Políticas atualizadas para os próximos recebimentos.', 'success') }} locked={countInProgress} onBack={() => navigate('dashboard')} />}
+          {page === 'settings' && <PolicySettings policy={policy} onSave={(value) => { setPolicy(value); trackSave(savePolicy(value)); notify('Políticas atualizadas para os próximos recebimentos.', 'success') }} locked={countInProgress} onBack={() => navigate('dashboard')} />}
           {page === 'detail' && selected && <ReceiptDetail receipt={selected} policy={policy} onBack={() => navigate('receipts')} onBegin={() => beginCount(selected)} onChangeCount={(sku, value) => changeCount(selected, sku, value)} onFinish={() => finishCount(selected)} onRecount={() => recount(selected)} onApprove={() => approve(selected)} onDecision={(type, reason) => recordDecision(selected, type, reason)} notify={notify} />}
           {page === 'detail' && !selected && <div className="empty-state">Recebimento não encontrado. <button className="text-teal-700 underline" onClick={() => navigate('receipts')}>Voltar à lista</button></div>}
+          </>}
         </main>
       </div>
 
@@ -555,3 +616,4 @@ function issuesFor(product: Product, counted: number | null): string[] {
 }
 
 export default App
+
