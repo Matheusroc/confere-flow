@@ -70,6 +70,7 @@ function App() {
   const receiptsRef = useRef(receipts)
   const pendingWrites = useRef(0)
   const remoteUpdatePending = useRef(false)
+  const hasSaveError = useRef(false)
 
   useEffect(() => {
     let active = true
@@ -121,6 +122,7 @@ function App() {
     void promise.then((result) => {
       pendingWrites.current--
       if (result === 'conflict') {
+        hasSaveError.current = true
         setSaveStatus('error')
         notify('Outra aba alterou este recebimento. A alteração desta aba foi preservada como cópia local, sem substituir a versão salva.', 'error')
         void initializeLocalData().then((local) => {
@@ -129,9 +131,10 @@ function App() {
           setReceipts(local.receipts)
         })
       } else if (result === 'failed') {
+        hasSaveError.current = true
         setSaveStatus('error')
         notify('Não foi possível salvar. Evite fechar esta aba até corrigir o armazenamento.', 'error')
-      } else if (!pendingWrites.current) setSaveStatus('saved')
+      } else if (!pendingWrites.current && !hasSaveError.current) setSaveStatus('saved')
       if (!pendingWrites.current && remoteUpdatePending.current) {
         remoteUpdatePending.current = false
         void initializeLocalData().then((local) => {
@@ -224,6 +227,7 @@ function App() {
       receiptsRef.current = restored
       setReceipts(restored)
       setPolicy(getReceiptPolicy())
+      hasSaveError.current = false
       setSaveStatus('saved')
       notify('Dados da demonstração restaurados.', 'success')
     }).catch(() => { setSaveStatus('error'); notify('Não foi possível restaurar os dados locais. Nada foi apagado.', 'error') })
