@@ -1,4 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
+import { chromium, expect, test, type Page } from '@playwright/test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 async function openReceipt(page: Page, invoice: string) {
   await page.getByRole('button', { name: 'Recebimentos', exact: false }).first().click()
@@ -164,4 +167,27 @@ test('offline edit survives reload and reconnect', async ({ page, context }) => 
     await openReceipt(page, 'NF-e 004.827')
     await expect(page.getByRole('spinbutton', { name: 'Quantidade recebida de Café torrado premium' })).toHaveValue('19')
   } finally { await context.setOffline(false) }
+})
+
+test('receipt remains after closing and reopening a browser profile', async ({}, testInfo) => {
+  const profile = await mkdtemp(join(tmpdir(), 'confereflow-profile-'))
+  const url = testInfo.project.use.baseURL!
+  try {
+    let persistent = await chromium.launchPersistentContext(profile, { headless: true })
+    let page = persistent.pages()[0] ?? await persistent.newPage()
+    await page.goto(url)
+    await expect(page.getByRole('heading', { name: 'Visão geral' })).toBeVisible()
+    await openReceipt(page, 'NF-e 004.827')
+    await page.getByRole('button', { name: 'Iniciar conferência' }).click()
+    await page.getByRole('spinbutton', { name: 'Quantidade recebida de Café torrado premium' }).fill('21')
+    await expect(page.locator('.local-save-pill')).toContainText('Salvo neste dispositivo')
+    await persistent.close()
+    persistent = await chromium.launchPersistentContext(profile, { headless: true })
+    page = persistent.pages()[0] ?? await persistent.newPage()
+    await page.goto(url)
+    await expect(page.getByRole('heading', { name: 'Visão geral' })).toBeVisible()
+    await openReceipt(page, 'NF-e 004.827')
+    await expect(page.getByRole('spinbutton', { name: 'Quantidade recebida de Café torrado premium' })).toHaveValue('21')
+    await persistent.close()
+  } finally { await rm(profile, { recursive: true, force: true }) }
 })
